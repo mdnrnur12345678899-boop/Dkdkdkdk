@@ -1,0 +1,342 @@
+{
+  "entities": {
+    "AgentConfig": {
+      "title": "AgentConfig",
+      "description": "Admin-managed agent profile containing panel API keys, channel override, and status.",
+      "type": "object",
+      "properties": {
+        "adminUid": {
+          "type": "string",
+          "description": "Firebase Auth UID of the owning admin."
+        },
+        "agentName": {
+          "type": "string",
+          "description": "Display name shown in the locked Agent APK drawer header."
+        },
+        "stexApiKey": {
+          "type": "string",
+          "description": "Locked Stex panel API key."
+        },
+        "mkApiKey": {
+          "type": "string",
+          "description": "Locked MK Network panel API key."
+        },
+        "slApiKey": {
+          "type": "string",
+          "description": "Locked SL Virtual panel API key."
+        },
+        "arzenApiKey": {
+          "type": "string",
+          "description": "Locked ArzenSms panel API key."
+        },
+        "channelMode": {
+          "type": "string",
+          "enum": ["GLOBAL", "CUSTOM", "NONE"],
+          "description": "How this agent APK resolves the channel link."
+        },
+        "channelUrl": {
+          "type": "string",
+          "description": "Custom channel URL when channelMode is CUSTOM."
+        },
+        "status": {
+          "type": "string",
+          "enum": ["ACTIVE", "BLOCKED"],
+          "description": "Current authorization status of this agent."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp (FieldValue.serverTimestamp())."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp (FieldValue.serverTimestamp())."
+        }
+      },
+      "required": [
+        "adminUid",
+        "agentName",
+        "stexApiKey",
+        "mkApiKey",
+        "slApiKey",
+        "arzenApiKey",
+        "status",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "AgentLockStatus": {
+      "title": "AgentLockStatus",
+      "description": "Lightweight non-PII lock status verified by the Agent APK in real time.",
+      "type": "object",
+      "properties": {
+        "adminUid": {
+          "type": "string",
+          "description": "Firebase Auth UID of the admin who issued this agent lock."
+        },
+        "agentName": {
+          "type": "string",
+          "description": "Agent display name."
+        },
+        "status": {
+          "type": "string",
+          "enum": ["ACTIVE", "BLOCKED"],
+          "description": "Whether the agent APK and its embedded API keys are allowed to run."
+        },
+        "channelMode": {
+          "type": "string",
+          "enum": ["GLOBAL", "CUSTOM", "NONE"],
+          "description": "Channel link resolution mode for this agent."
+        },
+        "channelUrl": {
+          "type": "string",
+          "description": "Per-agent custom channel URL override."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp (FieldValue.serverTimestamp())."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp (FieldValue.serverTimestamp())."
+        }
+      },
+      "required": [
+        "adminUid",
+        "agentName",
+        "status",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "AppSettings": {
+      "title": "AppSettings",
+      "description": "Admin-managed global channel link configuration.",
+      "type": "object",
+      "properties": {
+        "adminUid": {
+          "type": "string",
+          "description": "Firebase Auth UID of the owning admin."
+        },
+        "channelEnabled": {
+          "type": "boolean",
+          "description": "Whether the global channel link is active or removed."
+        },
+        "channelUrl": {
+          "type": "string",
+          "description": "Global Telegram or community channel URL."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp (FieldValue.serverTimestamp())."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp (FieldValue.serverTimestamp())."
+        }
+      },
+      "required": [
+        "adminUid",
+        "channelEnabled",
+        "channelUrl",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "BroadcastNotice": {
+      "title": "BroadcastNotice",
+      "description": "Admin-published broadcast notice delivered live to all user devices.",
+      "type": "object",
+      "properties": {
+        "adminUid": {
+          "type": "string",
+          "description": "Firebase Auth UID of the publishing admin."
+        },
+        "noticeSeqId": {
+          "type": "integer",
+          "description": "Monotonic millisecond timestamp ID for ordering and unread tracking."
+        },
+        "title": {
+          "type": "string",
+          "description": "Short notice headline."
+        },
+        "message": {
+          "type": "string",
+          "description": "Notice body text."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp (FieldValue.serverTimestamp())."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp (FieldValue.serverTimestamp())."
+        }
+      },
+      "required": [
+        "adminUid",
+        "noticeSeqId",
+        "title",
+        "message",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "UsedPhoto": {
+      "title": "UsedPhoto",
+      "description": "Tracks profile photo indices claimed by an authenticated user.",
+      "type": "object",
+      "properties": {
+        "photoKey": {
+          "type": "string",
+          "description": "Category and index key (e.g. male_42)."
+        },
+        "category": {
+          "type": "string",
+          "enum": ["male", "female", "nature"],
+          "description": "Profile photo category."
+        },
+        "photoIndex": {
+          "type": "integer",
+          "description": "Zero-based index within the 40,000 photo pool."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp (FieldValue.serverTimestamp())."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp (FieldValue.serverTimestamp())."
+        }
+      },
+      "required": [
+        "photoKey",
+        "category",
+        "photoIndex",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "AdminCredentials": {
+      "title": "AdminCredentials",
+      "description": "Salted PBKDF2-HMAC-SHA256 admin panel username and password verifier.",
+      "type": "object",
+      "properties": {
+        "adminUid": {
+          "type": "string",
+          "description": "Firebase Auth UID of the owning admin."
+        },
+        "username": {
+          "type": "string",
+          "description": "Admin panel login username."
+        },
+        "passwordSalt": {
+          "type": "string",
+          "description": "Base64-encoded random 16-byte cryptographic salt."
+        },
+        "passwordHash": {
+          "type": "string",
+          "description": "Base64-encoded PBKDF2-HMAC-SHA256 derived password digest."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp (FieldValue.serverTimestamp())."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp (FieldValue.serverTimestamp())."
+        }
+      },
+      "required": [
+        "adminUid",
+        "username",
+        "passwordSalt",
+        "passwordHash",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "AgentNotice": {
+      "title": "AgentNotice",
+      "description": "Agent-published broadcast notice delivered live to users of that agent's locked APK.",
+      "type": "object",
+      "properties": {
+        "agentId": {
+          "type": "string",
+          "description": "Owning agent ID."
+        },
+        "noticeSeqId": {
+          "type": "integer",
+          "description": "Monotonic millisecond timestamp ID for ordering and unread tracking."
+        },
+        "title": {
+          "type": "string",
+          "description": "Optional short notice headline."
+        },
+        "message": {
+          "type": "string",
+          "description": "Notice body text."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp (FieldValue.serverTimestamp())."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp (FieldValue.serverTimestamp())."
+        }
+      },
+      "required": [
+        "agentId",
+        "noticeSeqId",
+        "title",
+        "message",
+        "createdAt",
+        "updatedAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/admins/{adminUid}/agents/{agentId}": {
+      "schema": { "$ref": "#/entities/AgentConfig" },
+      "description": "Admin-only private agent configuration records with panel API keys."
+    },
+    "/admins/{adminUid}/security/{docId}": {
+      "schema": { "$ref": "#/entities/AdminCredentials" },
+      "description": "Per-admin credential lock hash document (docId = credentials)."
+    },
+    "/agent_locks/{agentId}": {
+      "schema": { "$ref": "#/entities/AgentLockStatus" },
+      "description": "Remote active/blocked status and channel link config checked by locked Agent APKs."
+    },
+    "/agents/{agentId}/notices/{noticeId}": {
+      "schema": { "$ref": "#/entities/AgentNotice" },
+      "description": "Per-agent broadcast notices delivered to users of that agent's locked APK."
+    },
+    "/app_settings/{adminUid}": {
+      "schema": { "$ref": "#/entities/AppSettings" },
+      "description": "Global channel link settings managed by an admin."
+    },
+    "/broadcast_notices/{noticeId}": {
+      "schema": { "$ref": "#/entities/BroadcastNotice" },
+      "description": "Live broadcast notices published by admin and displayed in user apps."
+    },
+    "/users/{userId}/used_photos/{photoKey}": {
+      "schema": { "$ref": "#/entities/UsedPhoto" },
+      "description": "Per-user claimed profile photo indices."
+    }
+  }
+}

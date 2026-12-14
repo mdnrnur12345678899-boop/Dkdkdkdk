@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">RC AJENT</string>
+    <string name="default_web_client_id" translatable="false">365339485339-m3gkmhq9j7bpsf44h5ci1ghi15a4c7hm.apps.googleusercontent.com</string>
+    <string name="project_id" translatable="false">gen-lang-client-0844134901</string>
+    <string name="google_app_id" translatable="false">1:365339485339:android:a297183765db44abd6523e</string>
+    <string name="google_api_key" translatable="false">AIzaSyCQtkajCewM2kJI3FgiFqNsbWOsBr2pA2o</string>
+    <string name="gcm_defaultSenderId" translatable="false">365339485339</string>
+    <string name="google_storage_bucket" translatable="false">gen-lang-client-0844134901.firebasestorage.app</string>
+</resources>

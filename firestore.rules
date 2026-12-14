@@ -1,0 +1,262 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function isValidChannelFields(data) {
+      return (!data.keys().hasAny(['channelMode']) || data.channelMode in ['GLOBAL', 'CUSTOM', 'NONE']) &&
+             (!data.keys().hasAny(['channelUrl']) || (data.channelUrl is string && data.channelUrl.size() <= 512));
+    }
+
+    function isValidAgentConfig(data, adminUid) {
+      return data.keys().hasAll([
+               'adminUid', 'agentName', 'stexApiKey', 'mkApiKey',
+               'slApiKey', 'arzenApiKey', 'status', 'createdAt', 'updatedAt'
+             ]) &&
+             data.adminUid is string && data.adminUid == adminUid &&
+             data.agentName is string && data.agentName.size() >= 2 && data.agentName.size() <= 40 &&
+             data.stexApiKey is string && data.stexApiKey.size() <= 256 &&
+             data.mkApiKey is string && data.mkApiKey.size() <= 256 &&
+             data.slApiKey is string && data.slApiKey.size() <= 256 &&
+             data.arzenApiKey is string && data.arzenApiKey.size() <= 256 &&
+              isValidChannelFields(data) &&
+              data.status in ['ACTIVE', 'BLOCKED'] &&
+              (!data.keys().hasAny(['portalStatus']) || data.portalStatus in ['ACTIVE', 'BLOCKED']) &&
+              data.createdAt is timestamp && data.createdAt <= request.time &&
+              data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidAgentLockStatus(data) {
+      return data.keys().hasAll(['adminUid', 'agentName', 'status', 'createdAt', 'updatedAt']) &&
+             data.keys().hasOnly([
+               'adminUid', 'agentName', 'status', 'portalStatus', 'channelMode',
+               'channelUrl', 'username', 'withdrawEnabled', 'stexActive', 'mkActive',
+               'slActive', 'arzenActive', 'payload', 'passwordSalt', 'passwordHash',
+               'minWithdraw', 'createdAt', 'updatedAt'
+             ]) &&
+             data.adminUid is string && data.adminUid.size() >= 1 && data.adminUid.size() <= 128 &&
+             data.agentName is string && data.agentName.size() >= 2 && data.agentName.size() <= 40 &&
+             isValidChannelFields(data) &&
+             data.status in ['ACTIVE', 'BLOCKED'] &&
+             (!data.keys().hasAny(['portalStatus']) || data.portalStatus in ['ACTIVE', 'BLOCKED']) &&
+             data.createdAt is timestamp && data.createdAt <= request.time &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidAppSettings(data, adminUid) {
+      return data.keys().hasAll(['adminUid', 'channelEnabled', 'channelUrl', 'createdAt', 'updatedAt']) &&
+             data.keys().hasOnly(['adminUid', 'channelEnabled', 'channelUrl', 'createdAt', 'updatedAt']) &&
+             data.adminUid is string && data.adminUid == adminUid &&
+             data.channelEnabled is bool &&
+             data.channelUrl is string && data.channelUrl.size() <= 512 &&
+             data.createdAt is timestamp && data.createdAt <= request.time &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidBroadcastNotice(data, uid) {
+      return data.keys().hasAll(['adminUid', 'noticeSeqId', 'title', 'message', 'createdAt', 'updatedAt']) &&
+             data.keys().hasOnly(['adminUid', 'noticeSeqId', 'title', 'message', 'createdAt', 'updatedAt']) &&
+             data.adminUid is string && data.adminUid == uid &&
+             data.noticeSeqId is int && data.noticeSeqId > 0 &&
+             data.title is string && data.title.size() <= 100 &&
+             data.message is string && data.message.size() >= 1 && data.message.size() <= 2000 &&
+             data.createdAt is timestamp && data.createdAt <= request.time &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidUsedPhoto(data) {
+      return data.keys().hasAll(['photoKey', 'category', 'photoIndex', 'createdAt', 'updatedAt']) &&
+             data.keys().hasOnly(['photoKey', 'category', 'photoIndex', 'createdAt', 'updatedAt']) &&
+             data.photoKey is string && data.photoKey.size() >= 3 && data.photoKey.size() <= 64 &&
+             data.category in ['male', 'female', 'nature'] &&
+             data.photoIndex is int && data.photoIndex >= 0 && data.photoIndex < 40000 &&
+             data.createdAt is timestamp && data.createdAt <= request.time &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidAdminCredentials(data, adminUid) {
+      return data.keys().hasAll(['adminUid', 'username', 'passwordSalt', 'passwordHash', 'createdAt', 'updatedAt']) &&
+             data.keys().hasOnly(['adminUid', 'username', 'passwordSalt', 'passwordHash', 'createdAt', 'updatedAt']) &&
+             data.adminUid is string && data.adminUid == adminUid &&
+             data.username is string && data.username.size() >= 2 && data.username.size() <= 40 &&
+             data.passwordSalt is string && data.passwordSalt.size() >= 16 && data.passwordSalt.size() <= 64 &&
+             data.passwordHash is string && data.passwordHash.size() >= 32 && data.passwordHash.size() <= 128 &&
+             data.createdAt is timestamp && data.createdAt <= request.time &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    match /admins/{adminUid}/agents/{agentId} {
+      allow get, list: if isOwner(adminUid);
+      allow create: if isOwner(adminUid) &&
+                    isValidId(agentId) &&
+                    isValidAgentConfig(incoming(), adminUid);
+      allow update: if isOwner(adminUid) &&
+                    isValidId(agentId) &&
+                    isValidAgentConfig(incoming(), adminUid) &&
+                    incoming().adminUid == existing().adminUid &&
+                    incoming().createdAt == existing().createdAt &&
+                    request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+                      'agentName', 'stexApiKey', 'mkApiKey', 'slApiKey',
+                      'arzenApiKey', 'channelMode', 'channelUrl', 'status', 'portalStatus',
+                      'username', 'passwordHash', 'passwordSalt', 'withdrawEnabled', 'updatedAt'
+                    ]);
+      allow delete: if isOwner(adminUid);
+    }
+
+    match /admins/{adminUid}/security/{docId} {
+      allow get, list: if isOwner(adminUid);
+      allow create: if isOwner(adminUid) &&
+                    docId == 'credentials' &&
+                    isValidAdminCredentials(incoming(), adminUid);
+      allow update: if isOwner(adminUid) &&
+                    docId == 'credentials' &&
+                    isValidAdminCredentials(incoming(), adminUid) &&
+                    incoming().adminUid == existing().adminUid &&
+                    incoming().createdAt == existing().createdAt &&
+                    request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+                      'username', 'passwordSalt', 'passwordHash', 'updatedAt'
+                    ]);
+      allow delete: if isOwner(adminUid);
+    }
+
+    match /agent_locks/{agentId} {
+      allow get: if true;
+      allow list: if (isSignedIn() && resource.data.adminUid == request.auth.uid) ||
+                    (request.query.limit != null && request.query.limit <= 10);
+      allow create: if isSignedIn() &&
+                    isValidId(agentId) &&
+                    isValidAgentLockStatus(incoming()) &&
+                    incoming().adminUid == request.auth.uid;
+      allow update: if isSignedIn() &&
+                    isValidId(agentId) &&
+                    existing().adminUid == request.auth.uid &&
+                    isValidAgentLockStatus(incoming()) &&
+                    incoming().adminUid == existing().adminUid &&
+                    incoming().createdAt == existing().createdAt &&
+                    request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+                      'agentName', 'channelMode', 'channelUrl', 'status', 'portalStatus',
+                      'username', 'passwordHash', 'passwordSalt', 'withdrawEnabled',
+                      'stexActive', 'mkActive', 'slActive', 'arzenActive', 'payload', 'updatedAt'
+                    ]);
+      allow delete: if isSignedIn() && existing().adminUid == request.auth.uid;
+    }
+
+    match /agents/{agentId}/rates/{docId} {
+      allow read: if isValidId(agentId);
+      allow write: if isValidId(agentId) && isValidId(docId);
+    }
+
+    match /agents/{agentId}/withdraw_requests/{reqId} {
+      allow read: if isValidId(agentId);
+      allow write: if isValidId(agentId) && isValidId(reqId);
+    }
+
+    match /agents/{agentId}/users/{userUid} {
+      allow read: if isValidId(agentId);
+      allow write: if isValidId(agentId) && isValidId(userUid);
+    }
+
+    match /agents/{agentId}/stats/{dateKey} {
+      allow read: if isValidId(agentId);
+      allow write: if isValidId(agentId) && isValidId(dateKey);
+    }
+
+    function isValidAgentNotice(data, agentId) {
+      return data.keys().hasAll(['agentId', 'noticeSeqId', 'title', 'message', 'createdAt', 'updatedAt']) &&
+             data.keys().hasOnly(['agentId', 'noticeSeqId', 'title', 'message', 'createdAt', 'updatedAt']) &&
+             data.agentId is string && data.agentId == agentId &&
+             data.noticeSeqId is int && data.noticeSeqId > 0 &&
+             data.title is string && data.title.size() <= 100 &&
+             data.message is string && data.message.size() >= 1 && data.message.size() <= 2000 &&
+             data.createdAt is timestamp && data.createdAt <= request.time &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    match /agents/{agentId}/notices/{noticeId} {
+      allow get, list: if isValidId(agentId);
+      allow create: if isValidId(agentId) &&
+                    isValidId(noticeId) &&
+                    isValidAgentNotice(incoming(), agentId);
+      allow update: if isValidId(agentId) &&
+                    isValidId(noticeId) &&
+                    isValidAgentNotice(incoming(), agentId) &&
+                    incoming().agentId == existing().agentId &&
+                    incoming().createdAt == existing().createdAt &&
+                    request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+                      'noticeSeqId', 'title', 'message', 'updatedAt'
+                    ]);
+      allow delete: if isValidId(agentId) && isValidId(noticeId);
+    }
+
+    match /app_settings/{adminUid} {
+      allow get: if isValidId(adminUid);
+      allow create: if isOwner(adminUid) &&
+                    isValidId(adminUid) &&
+                    isValidAppSettings(incoming(), adminUid);
+      allow update: if isOwner(adminUid) &&
+                    isValidId(adminUid) &&
+                    isValidAppSettings(incoming(), adminUid) &&
+                    incoming().adminUid == existing().adminUid &&
+                    incoming().createdAt == existing().createdAt &&
+                    request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+                      'channelEnabled', 'channelUrl', 'updatedAt'
+                    ]);
+      allow delete: if isOwner(adminUid);
+    }
+
+    match /broadcast_notices/{noticeId} {
+      allow get, list: if true;
+      allow create: if isSignedIn() &&
+                    isValidId(noticeId) &&
+                    isValidBroadcastNotice(incoming(), request.auth.uid);
+      allow update: if isSignedIn() &&
+                    isValidId(noticeId) &&
+                    existing().adminUid == request.auth.uid &&
+                    isValidBroadcastNotice(incoming(), request.auth.uid) &&
+                    incoming().adminUid == existing().adminUid &&
+                    incoming().createdAt == existing().createdAt &&
+                    request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+                      'noticeSeqId', 'title', 'message', 'updatedAt'
+                    ]);
+      allow delete: if isSignedIn() && existing().adminUid == request.auth.uid;
+    }
+
+    match /users/{userId}/used_photos/{photoKey} {
+      allow get, list: if isOwner(userId);
+      allow create: if isOwner(userId) &&
+                    isValidId(photoKey) &&
+                    isValidUsedPhoto(incoming());
+      allow update: if isOwner(userId) &&
+                    isValidId(photoKey) &&
+                    isValidUsedPhoto(incoming()) &&
+                    incoming().createdAt == existing().createdAt &&
+                    request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+                      'photoKey', 'category', 'photoIndex', 'updatedAt'
+                    ]);
+      allow delete: if isOwner(userId);
+    }
+
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}

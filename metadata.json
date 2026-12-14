@@ -1,0 +1,6 @@
+{
+  "name": "RCcreateFB",
+  "description": "Account workflow, live range lookup, OTP polling, 2FA TOTP generator, and CSV sheet export browser tool.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
