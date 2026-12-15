@@ -1029,6 +1029,46 @@ class ExampleRobolectricTest {
         vm.stopAgentLockObserver()
     }
 
+    @Test
+    fun `webrtc block script mandatory auth gate and update cache file work as expected`() {
+        val webrtcScript = com.example.data.DeviceIdentityManager.buildWebRtcBlockScript()
+        assertTrue(webrtcScript.contains("RTCPeerConnection"))
+        assertTrue(webrtcScript.contains("getUserMedia"))
+
+        val lockedWithdrawState = com.example.viewmodel.MainUiState(
+            isAppEnabled = true,
+            isAgentLocked = true,
+            withdrawEnabled = true,
+            walletUserUid = ""
+        )
+        assertTrue(lockedWithdrawState.requiresStartupAuth)
+        assertFalse(lockedWithdrawState.copy(walletUserUid = "u_123").requiresStartupAuth)
+        assertFalse(lockedWithdrawState.copy(withdrawEnabled = false).requiresStartupAuth)
+
+        val panelFilteredState = com.example.viewmodel.MainUiState(
+            isAgentLocked = true,
+            stexActive = true,
+            mkActive = false,
+            slActive = true,
+            arzenActive = false
+        )
+        assertTrue(panelFilteredState.isPanelActive(com.example.data.NumberApiProvider.STEX))
+        assertFalse(panelFilteredState.isPanelActive(com.example.data.NumberApiProvider.MK_NETWORK))
+        assertTrue(panelFilteredState.isPanelActive(com.example.data.NumberApiProvider.SL_VIRTUAL))
+        assertFalse(panelFilteredState.isPanelActive(com.example.data.NumberApiProvider.ARZEN_SMS))
+
+        val app = ApplicationProvider.getApplicationContext<App>()
+        val cacheApk = com.example.data.AppUpdateManager.getCachedUpdateFile(app, 2)
+        assertTrue(cacheApk.absolutePath.contains("rc_update_v2.apk"))
+
+        val vm = com.example.viewmodel.MainViewModel(app)
+        waitUntilPrefsLoaded(vm)
+        val fbScript = vm.buildFbAutomationScript()
+        assertTrue(fbScript.contains("limited.facebook.com"))
+        assertTrue(fbScript.contains("isPageBusy"))
+        assertFalse(fbScript.contains("'a[href*=\"mbasic_registration\"]'"))
+    }
+
     private fun waitUntilPrefsLoaded(vm: com.example.viewmodel.MainViewModel) {
         val deadline = System.currentTimeMillis() + 5000L
         while (!vm.uiState.value.isInitialPrefsLoaded && System.currentTimeMillis() < deadline) {

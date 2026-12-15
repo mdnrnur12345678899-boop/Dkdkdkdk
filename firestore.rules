@@ -41,6 +41,10 @@ service cloud.firestore {
               isValidChannelFields(data) &&
               data.status in ['ACTIVE', 'BLOCKED'] &&
               (!data.keys().hasAny(['portalStatus']) || data.portalStatus in ['ACTIVE', 'BLOCKED']) &&
+              (!data.keys().hasAny(['stexActive']) || data.stexActive is bool) &&
+              (!data.keys().hasAny(['mkActive']) || data.mkActive is bool) &&
+              (!data.keys().hasAny(['slActive']) || data.slActive is bool) &&
+              (!data.keys().hasAny(['arzenActive']) || data.arzenActive is bool) &&
               data.createdAt is timestamp && data.createdAt <= request.time &&
               data.updatedAt is timestamp && data.updatedAt <= request.time;
     }
@@ -117,6 +121,7 @@ service cloud.firestore {
                     request.resource.data.diff(resource.data).affectedKeys().hasOnly([
                       'agentName', 'stexApiKey', 'mkApiKey', 'slApiKey',
                       'arzenApiKey', 'channelMode', 'channelUrl', 'status', 'portalStatus',
+                      'stexActive', 'mkActive', 'slActive', 'arzenActive',
                       'username', 'passwordHash', 'passwordSalt', 'withdrawEnabled', 'updatedAt'
                     ]);
       allow delete: if isOwner(adminUid);
@@ -253,6 +258,35 @@ service cloud.firestore {
                       'photoKey', 'category', 'photoIndex', 'updatedAt'
                     ]);
       allow delete: if isOwner(userId);
+    }
+
+    function isValidAppUpdate(data, adminUid) {
+      return data.adminUid is string && data.adminUid == adminUid &&
+             data.versionCode is int && data.versionCode > 0 &&
+             data.versionName is string && data.versionName.size() >= 1 && data.versionName.size() <= 40 &&
+             data.apkUrl is string && data.apkUrl.size() >= 10 && data.apkUrl.size() <= 1024 &&
+             data.apkUrl.matches('^https?://.+') &&
+             (!data.keys().hasAny(['notes']) || (data.notes is string && data.notes.size() <= 1000)) &&
+             data.mandatory is bool;
+    }
+
+    match /app_updates/{adminUid} {
+      allow get: if isValidId(adminUid);
+      allow list: if false;
+      allow create, update: if isOwner(adminUid) &&
+                            isValidId(adminUid) &&
+                            isValidAppUpdate(incoming(), adminUid);
+      allow delete: if isOwner(adminUid);
+    }
+
+    match /app_updates/{adminUid}/user_updates/{userUid} {
+      allow get: if isValidId(adminUid) && isValidId(userUid);
+      allow list: if isOwner(adminUid);
+      allow create, update: if isOwner(adminUid) &&
+                            isValidId(adminUid) &&
+                            isValidId(userUid) &&
+                            isValidAppUpdate(incoming(), adminUid);
+      allow delete: if isOwner(adminUid);
     }
 
     match /{document=**} {

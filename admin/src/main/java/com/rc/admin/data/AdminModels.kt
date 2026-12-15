@@ -24,6 +24,10 @@ data class AdminAgentDoc(
     val passwordSalt: String = "",
     val passwordHash: String = "",
     val withdrawEnabled: Boolean = true,
+    val stexActive: Boolean = true,
+    val mkActive: Boolean = true,
+    val slActive: Boolean = true,
+    val arzenActive: Boolean = true,
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null
 ) {
@@ -34,10 +38,10 @@ data class AdminAgentDoc(
         get() = portalStatus.equals(STATUS_ACTIVE, ignoreCase = true)
 
     fun activePanels(): List<String> = buildList {
-        if (stexApiKey.isNotBlank()) add("STEX")
-        if (mkApiKey.isNotBlank()) add("MK Network")
-        if (slApiKey.isNotBlank()) add("SL Virtual")
-        if (arzenApiKey.isNotBlank()) add("ArzenSms")
+        if (stexApiKey.isNotBlank() && stexActive) add("STEX")
+        if (mkApiKey.isNotBlank() && mkActive) add("MK Network")
+        if (slApiKey.isNotBlank() && slActive) add("SL Virtual")
+        if (arzenApiKey.isNotBlank() && arzenActive) add("ArzenSms")
     }
 
     fun channelSummaryLabel(): String = when (channelMode.trim().uppercase()) {
@@ -79,6 +83,20 @@ data class AppSettingsDoc(
 
 @Keep
 @IgnoreExtraProperties
+data class AppUpdateDoc(
+    @DocumentId val id: String = "",
+    val adminUid: String = "",
+    val versionCode: Int = 2,
+    val versionName: String = "2.0",
+    val apkUrl: String = "",
+    val notes: String = "",
+    val mandatory: Boolean = false,
+    @ServerTimestamp val createdAt: Timestamp? = null,
+    @ServerTimestamp val updatedAt: Timestamp? = null
+)
+
+@Keep
+@IgnoreExtraProperties
 data class AdminCredentialsDoc(
     @DocumentId val id: String = "",
     val adminUid: String = "",
@@ -88,3 +106,42 @@ data class AdminCredentialsDoc(
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null
 )
+
+@Keep
+@IgnoreExtraProperties
+data class AdminAgentUserDoc(
+    val userUid: String = "",
+    val userName: String = "",
+    val agentId: String = "",
+    val agentName: String = "",
+    val balance: Double = 0.0,
+    val totalEarned: Double = 0.0,
+    val totalWithdrawn: Double = 0.0,
+    val totalOtps: Long = 0L,
+    val customRate: Double? = null,
+    val isBlocked: Boolean = false,
+    @ServerTimestamp val updatedAt: Timestamp? = null
+)
+
+fun filterAndSortAdminUsers(
+    users: List<AdminAgentUserDoc>,
+    query: String,
+    selectedAgentId: String?
+): List<AdminAgentUserDoc> {
+    val cleanQuery = query.trim().lowercase()
+    val cleanAgentFilter = selectedAgentId?.trim()?.takeIf { it.isNotEmpty() }
+    return users.filter { user ->
+        val matchesAgent = cleanAgentFilter == null || user.agentId == cleanAgentFilter
+        val matchesQuery = cleanQuery.isEmpty() ||
+            user.userName.lowercase().contains(cleanQuery) ||
+            user.userUid.lowercase().contains(cleanQuery) ||
+            user.agentName.lowercase().contains(cleanQuery) ||
+            user.agentId.lowercase().contains(cleanQuery)
+        matchesAgent && matchesQuery
+    }.sortedWith(
+        compareByDescending<AdminAgentUserDoc> { it.totalOtps }
+            .thenByDescending { it.updatedAt?.seconds ?: 0L }
+            .thenBy { it.userName.lowercase() }
+    )
+}
+

@@ -151,6 +151,32 @@ data class ProxyProfile(
         )
     }
 
+    fun withFreshSessionToken(sessionToken: String): ProxyProfile {
+        val cleanToken = sessionToken.filter { it.isLetterOrDigit() }.ifBlank { "rc${System.currentTimeMillis() % 100000}" }
+        fun replaceSession(raw: String): String {
+            if (raw.isBlank()) return raw
+            var out = raw
+                .replace("{session}", cleanToken)
+                .replace("{SESSION}", cleanToken)
+                .replace("{rand}", cleanToken)
+                .replace("{sid}", cleanToken)
+            val regex = Regex("(?i)(sessid|sessionid|session|sid)([-_.:=+]+)([A-Za-z0-9]+)")
+            if (regex.containsMatchIn(out)) {
+                out = regex.replace(out) { m ->
+                    "${m.groupValues[1]}${m.groupValues[2]}$cleanToken"
+                }
+            }
+            return out
+        }
+        val nextUser = replaceSession(username)
+        val nextPass = replaceSession(password)
+        return if (nextUser != username || nextPass != password) {
+            copy(username = nextUser, password = nextPass)
+        } else {
+            this
+        }
+    }
+
     fun displayAddress(): String = if (isValid) "$host:$port" else "Not Configured"
 
     fun displayTitle(): String {
@@ -433,7 +459,8 @@ object AppProxyEngine {
         persist: Boolean = true,
         targetCountryLabel: String = "",
         expectedCountryIso: String = "",
-        skipProtocolHeal: Boolean = false
+        skipProtocolHeal: Boolean = false,
+        connectionSource: String = ""
     ): Boolean {
         val appCtx = context.applicationContext
         val normalizedProfile = profile.copy(
@@ -696,7 +723,7 @@ object AppProxyEngine {
         applyWebViewProxyOverride(context, localPort) {
             if (!done.isCompleted) done.complete(Unit)
         }
-        withTimeoutOrNull(600L) { done.await() }
+        withTimeoutOrNull(850L) { done.await() }
     }
 
     private fun clearWebViewProxyOverride(context: Context) {
@@ -917,7 +944,8 @@ object AppProxyEngine {
                     persist = false,
                     targetCountryLabel = targetLabel,
                     expectedCountryIso = iso,
-                    skipProtocolHeal = true
+                    skipProtocolHeal = true,
+                    connectionSource = "Saved $iso"
                 )
                 if (started) {
                     awaitWebViewProxyOverrideApplied(appCtx, _runtimeState.value.localPort)
@@ -954,7 +982,8 @@ object AppProxyEngine {
                     persist = false,
                     targetCountryLabel = targetLabel,
                     expectedCountryIso = iso,
-                    skipProtocolHeal = true
+                    skipProtocolHeal = true,
+                    connectionSource = "Auto-Country -> $iso"
                 )
                 if (started) {
                     awaitWebViewProxyOverrideApplied(appCtx, _runtimeState.value.localPort)
@@ -983,7 +1012,8 @@ object AppProxyEngine {
                 persist = false,
                 targetCountryLabel = targetLabel,
                 expectedCountryIso = iso,
-                skipProtocolHeal = true
+                skipProtocolHeal = true,
+                connectionSource = "Live Pool $iso"
             )
             if (started) {
                 awaitWebViewProxyOverrideApplied(appCtx, _runtimeState.value.localPort)
@@ -1008,7 +1038,8 @@ object AppProxyEngine {
                     persist = false,
                     targetCountryLabel = "$targetLabel (Fallback)",
                     expectedCountryIso = workingFallback.countryCode,
-                    skipProtocolHeal = true
+                    skipProtocolHeal = true,
+                    connectionSource = "Saved Fallback"
                 )
                 if (started) {
                     awaitWebViewProxyOverrideApplied(appCtx, _runtimeState.value.localPort)

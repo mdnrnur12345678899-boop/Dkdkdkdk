@@ -9,8 +9,11 @@ import android.provider.Settings
 import android.widget.Toast
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import com.example.BuildConfig
 import com.example.OtpForegroundService
 import com.example.data.AppProxyEngine
+import com.example.data.AppUpdateDoc
+import com.example.data.AppUpdateManager
 import com.example.data.BalanceResult
 
 import com.example.data.CountryDialCodeHelper
@@ -36,6 +39,8 @@ import com.example.data.ProxyTestResult
 import com.example.data.RcApiClient
 import com.example.data.TerminalRangeItem
 import com.example.data.TotpHelper
+import com.example.data.UpdateDownloadState
+import com.example.data.UserWalletManager
 import com.example.data.Z
 import com.example.data.copyToClipboard
 import com.example.data.normalizeLimitedFacebookUrl
@@ -139,8 +144,16 @@ data class MainUiState(
     val activeProvider: com.example.data.NumberApiProvider = com.example.data.NumberApiProvider.STEX,
     val isAgentLocked: Boolean = false,
     val agentId: String = "",
+    val adminUid: String = "",
     val agentName: String = "",
     val withdrawEnabled: Boolean = false,
+    val stexActive: Boolean = true,
+    val mkActive: Boolean = true,
+    val slActive: Boolean = true,
+    val arzenActive: Boolean = true,
+    val appUpdateDoc: AppUpdateDoc? = null,
+    val updateDownloadState: UpdateDownloadState = UpdateDownloadState.Idle,
+    val updateDismissedVersionCode: Int = 0,
     val walletUserUid: String = "",
     val walletUserName: String = "",
     val walletBalance: Double = 0.0,
@@ -247,6 +260,19 @@ data class MainUiState(
     val showBubbleProxy: Boolean = false,
     val sheetEditorRows: List<List<String>> = emptyList()
 ) {
+    fun isPanelActive(provider: com.example.data.NumberApiProvider): Boolean {
+        if (!isAgentLocked) return true
+        return when (provider) {
+            com.example.data.NumberApiProvider.STEX -> stexActive
+            com.example.data.NumberApiProvider.MK_NETWORK -> mkActive
+            com.example.data.NumberApiProvider.SL_VIRTUAL -> slActive
+            com.example.data.NumberApiProvider.ARZEN_SMS -> arzenActive
+        }
+    }
+
+    val requiresStartupAuth: Boolean
+        get() = isAppEnabled && isAgentLocked && withdrawEnabled && walletUserUid.isBlank()
+
     fun apiKeyFor(provider: com.example.data.NumberApiProvider): String {
         return when (provider) {
             com.example.data.NumberApiProvider.STEX -> stexApiKey
@@ -266,17 +292,19 @@ data class MainUiState(
     }
 
     fun configuredProviders(): List<com.example.data.ProviderApiConfig> {
-        return com.example.data.NumberApiProvider.entries.map { provider ->
-            com.example.data.ProviderApiConfig(
-                provider = provider,
-                baseUrl = baseUrlFor(provider).trim().trimEnd('/'),
-                apiKey = apiKeyFor(provider).trim()
-            )
-        }
+        return com.example.data.NumberApiProvider.entries
+            .filter { isPanelActive(it) }
+            .map { provider ->
+                com.example.data.ProviderApiConfig(
+                    provider = provider,
+                    baseUrl = baseUrlFor(provider).trim().trimEnd('/'),
+                    apiKey = apiKeyFor(provider).trim()
+                )
+            }
     }
 
     val activeApiKey: String
-        get() = apiKeyFor(activeProvider)
+        get() = if (isPanelActive(activeProvider)) apiKeyFor(activeProvider) else ""
 
     val activeBaseUrl: String
         get() = baseUrlFor(activeProvider)
@@ -337,6 +365,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private var fullConsoleItems: List<TerminalRangeItem> = emptyList()
     private var consoleLiveJob: Job? = null
     private var agentLockObserverJob: Job? = null
+    private var appUpdateObserverJob: Job? = null
+    private var observedAppUpdateKey: String = ""
+    private var appUpdateDownloadJob: Job? = null
     private var broadcastNoticesJob: Job? = null
     private var walletProfileJob: Job? = null
     private var walletHistoryJob: Job? = null
@@ -558,10 +589,16 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
         val storedLocale = (sp.getString(KEY_FB_LOCALE, "en_US") ?: "en_US").trim().ifEmpty { "en_US" }
         val agentLock = com.example.data.AgentLockManager.getConfig(appContext)
+        val savedWalletUid = if (agentLock.isLocked) UserWalletManager.getLoggedInUserUid(appContext) else ""
+        val savedWalletName = if (agentLock.isLocked) UserWalletManager.getLoggedInUserName(appContext) else ""
         val finalStexKey = if (agentLock.isLocked) agentLock.stexApiKey else effectiveKey
         val finalMkKey = if (agentLock.isLocked) agentLock.mkApiKey else mkKey
         val finalSlKey = if (agentLock.isLocked) agentLock.slApiKey else slKey
         val finalArzenKey = if (agentLock.isLocked) agentLock.arzenApiKey else arzenKey
+        val stexOn = if (agentLock.isLocked) agentLock.stexActive else true
+        val mkOn = if (agentLock.isLocked) agentLock.mkActive else true
+        val slOn = if (agentLock.isLocked) agentLock.slActive else true
+        val arzenOn = if (agentLock.isLocked) agentLock.arzenActive else true
         val resolvedProvider = run {
             fun keyFor(p: com.example.data.NumberApiProvider): String = when (p) {
                 com.example.data.NumberApiProvider.STEX -> finalStexKey
@@ -569,8 +606,16 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 com.example.data.NumberApiProvider.SL_VIRTUAL -> finalSlKey
                 com.example.data.NumberApiProvider.ARZEN_SMS -> finalArzenKey
             }
-            if (keyFor(activeProvider).isNotEmpty()) activeProvider
-            else com.example.data.NumberApiProvider.entries.firstOrNull { keyFor(it).isNotEmpty() } ?: activeProvider
+            fun activeFor(p: com.example.data.NumberApiProvider): Boolean = when (p) {
+                com.example.data.NumberApiProvider.STEX -> stexOn
+                com.example.data.NumberApiProvider.MK_NETWORK -> mkOn
+                com.example.data.NumberApiProvider.SL_VIRTUAL -> slOn
+                com.example.data.NumberApiProvider.ARZEN_SMS -> arzenOn
+            }
+            if (activeFor(activeProvider) && keyFor(activeProvider).isNotEmpty()) activeProvider
+            else com.example.data.NumberApiProvider.entries.firstOrNull { activeFor(it) && keyFor(it).isNotEmpty() }
+                ?: com.example.data.NumberApiProvider.entries.firstOrNull { activeFor(it) }
+                ?: activeProvider
         }
 
         return MainUiState(
@@ -585,8 +630,15 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             activeProvider = resolvedProvider,
             isAgentLocked = agentLock.isLocked,
             agentId = agentLock.agentId,
+            adminUid = agentLock.adminUid,
             agentName = agentLock.agentName,
             withdrawEnabled = if (agentLock.isLocked) agentLock.withdrawEnabled else false,
+            stexActive = stexOn,
+            mkActive = mkOn,
+            slActive = slOn,
+            arzenActive = arzenOn,
+            walletUserUid = savedWalletUid,
+            walletUserName = savedWalletName,
             stexApiKey = finalStexKey,
             mkApiKey = finalMkKey,
             slApiKey = finalSlKey,
@@ -1117,7 +1169,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 )
             }
             val proxyState = AppProxyEngine.runtimeState.value
-            if (proxyState.isConnected && (proxyStartedByAutoFlow || proxyState.autoCountryProxyEnabled)) {
+            if (proxyState.isConnected && proxyStartedByAutoFlow) {
                 AppProxyEngine.stop(appContext)
                 proxyStartedByAutoFlow = false
                 OtpForegroundService.ensureRunning(appContext, "UID Captured: $uid (Proxy OFF)")
@@ -1164,6 +1216,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         val lock = com.example.data.AgentLockManager.getConfig(appContext)
         val agentId = if (lock.isLocked && lock.agentId.isNotBlank()) lock.agentId else targetAgentId.trim()
         val adminUid = if (lock.isLocked && lock.adminUid.isNotBlank()) lock.adminUid else targetAdminUid.trim()
+        if (adminUid.isNotBlank()) {
+            startAppUpdateObserver(adminUid)
+        }
         if (agentId.isBlank()) {
             _uiState.update { it.copy(isAppEnabled = true) }
             return
@@ -1185,10 +1240,17 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                                         com.example.data.NumberApiProvider.SL_VIRTUAL -> lockStatus.slApiKey
                                         com.example.data.NumberApiProvider.ARZEN_SMS -> lockStatus.arzenApiKey
                                     }
-                                    val nextProvider = if (keyFor(cur.activeProvider).isNotBlank()) {
+                                    fun activeFor(p: com.example.data.NumberApiProvider): Boolean = when (p) {
+                                        com.example.data.NumberApiProvider.STEX -> lockStatus.stexActive
+                                        com.example.data.NumberApiProvider.MK_NETWORK -> lockStatus.mkActive
+                                        com.example.data.NumberApiProvider.SL_VIRTUAL -> lockStatus.slActive
+                                        com.example.data.NumberApiProvider.ARZEN_SMS -> lockStatus.arzenActive
+                                    }
+                                    val nextProvider = if (activeFor(cur.activeProvider) && keyFor(cur.activeProvider).isNotBlank()) {
                                         cur.activeProvider
                                     } else {
-                                        com.example.data.NumberApiProvider.entries.firstOrNull { keyFor(it).isNotBlank() }
+                                        com.example.data.NumberApiProvider.entries.firstOrNull { activeFor(it) && keyFor(it).isNotBlank() }
+                                            ?: com.example.data.NumberApiProvider.entries.firstOrNull { activeFor(it) }
                                             ?: cur.activeProvider
                                     }
                                     cur.copy(
@@ -1196,6 +1258,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                                         agentName = lockStatus.agentName,
                                         telegramChannelUrl = lockStatus.channelUrl,
                                         withdrawEnabled = lockStatus.withdrawEnabled,
+                                        stexActive = lockStatus.stexActive,
+                                        mkActive = lockStatus.mkActive,
+                                        slActive = lockStatus.slActive,
+                                        arzenActive = lockStatus.arzenActive,
                                         activeProvider = nextProvider,
                                         stexApiKey = lockStatus.stexApiKey,
                                         mkApiKey = lockStatus.mkApiKey,
@@ -1230,9 +1296,119 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    fun startAppUpdateObserver(
+        adminUid: String,
+        userUid: String = _uiState.value.walletUserUid
+    ) {
+        val cleanAdmin = adminUid.trim()
+        val cleanUser = userUid.trim()
+        if (cleanAdmin.isEmpty()) return
+        val nextKey = "$cleanAdmin|$cleanUser"
+        if (appUpdateObserverJob?.isActive == true && observedAppUpdateKey == nextKey) return
+        observedAppUpdateKey = nextKey
+        appUpdateObserverJob?.cancel()
+        appUpdateObserverJob = viewModelScope.launch {
+            try {
+                FirebaseManager.observeAppUpdate(appContext, cleanAdmin, cleanUser).collect { doc ->
+                    val validUpdate = doc?.takeIf {
+                        it.versionCode > BuildConfig.VERSION_CODE && it.apkUrl.isNotBlank()
+                    }
+                    _uiState.update { cur ->
+                        val cachedApk = if (validUpdate != null) {
+                            AppUpdateManager.getCachedUpdateFile(appContext, validUpdate.versionCode)
+                        } else null
+                        val nextDownloadState = when {
+                            validUpdate == null -> UpdateDownloadState.Idle
+                            cur.updateDownloadState is UpdateDownloadState.Downloading -> cur.updateDownloadState
+                            cachedApk != null -> UpdateDownloadState.ReadyToInstall(cachedApk)
+                            else -> UpdateDownloadState.Idle
+                        }
+                        cur.copy(
+                            appUpdateDoc = validUpdate,
+                            updateDownloadState = nextDownloadState
+                        )
+                    }
+                }
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (_: Throwable) {}
+        }
+    }
+
+    fun startInAppUpdateDownload() {
+        val doc = _uiState.value.appUpdateDoc ?: return
+        val cached = AppUpdateManager.getCachedUpdateFile(appContext, doc.versionCode)
+        if (cached.exists() && cached.length() >= 64L * 1024L) {
+            _uiState.update { it.copy(updateDownloadState = UpdateDownloadState.ReadyToInstall(cached)) }
+            launchDownloadedUpdateApk()
+            return
+        }
+        if (appUpdateDownloadJob?.isActive == true) return
+        appUpdateDownloadJob = viewModelScope.launch {
+            _uiState.update { it.copy(updateDownloadState = UpdateDownloadState.Downloading(0, 0L, -1L)) }
+            val result = AppUpdateManager.downloadApk(
+                context = appContext,
+                apkUrl = doc.apkUrl,
+                versionCode = doc.versionCode,
+                onProgress = { pct, dl, tot ->
+                    _uiState.update { it.copy(updateDownloadState = UpdateDownloadState.Downloading(pct, dl, tot)) }
+                }
+            )
+            result.onSuccess { file ->
+                _uiState.update { it.copy(updateDownloadState = UpdateDownloadState.ReadyToInstall(file)) }
+                launchDownloadedUpdateApk()
+            }.onFailure { err ->
+                _uiState.update {
+                    it.copy(updateDownloadState = UpdateDownloadState.Error(err.message ?: "Download failed"))
+                }
+                showToast("❌ Update download failed: ${err.message}")
+            }
+        }
+    }
+
+    fun launchDownloadedUpdateApk() {
+        val state = _uiState.value
+        val readyFile = (state.updateDownloadState as? UpdateDownloadState.ReadyToInstall)?.apkFile
+            ?: state.appUpdateDoc?.let { AppUpdateManager.getCachedUpdateFile(appContext, it.versionCode) }
+        if (readyFile == null || !readyFile.exists()) {
+            startInAppUpdateDownload()
+            return
+        }
+        if (!AppUpdateManager.canRequestPackageInstalls(appContext)) {
+            openUnknownSourcesSettings()
+            return
+        }
+        val launched = AppUpdateManager.launchApkInstaller(appContext, readyFile)
+        if (!launched) {
+            showToast("⚠️ অ্যাপ ইনস্টলার খোলা যায়নি, অনুগ্রহ করে Unknown Apps অনুমতি দিন।")
+        }
+    }
+
+    fun openUnknownSourcesSettings() {
+        try {
+            val intent = AppUpdateManager.createInstallPermissionIntent(appContext)
+            if (intent != null) {
+                appContext.startActivity(intent)
+                showToast("⚙️ অনুগ্রহ করে 'Allow from this source' চালু করে ব্যাক করুন")
+            }
+        } catch (_: Throwable) {
+            showToast("⚠️ অনুগ্রহ করে Settings থেকে Install Unknown Apps চালু করুন")
+        }
+    }
+
+    fun dismissUpdatePromptTemporarily() {
+        val doc = _uiState.value.appUpdateDoc ?: return
+        if (!doc.mandatory) {
+            _uiState.update { it.copy(updateDismissedVersionCode = doc.versionCode) }
+        }
+    }
+
     fun stopAgentLockObserver() {
         agentLockObserverJob?.cancel()
         agentLockObserverJob = null
+        appUpdateObserverJob?.cancel()
+        appUpdateObserverJob = null
+        observedAppUpdateKey = ""
     }
 
     fun ensureWalletObservers(
@@ -1300,6 +1476,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 walletUserName = savedName.ifBlank { savedUid }
             )
         }
+        startAppUpdateObserver(_uiState.value.adminUid, savedUid)
         if (forceRefresh) {
             viewModelScope.launch {
                 val freshMin = com.example.data.UserWalletManager.fetchMinWithdrawOnce(appContext, cleanAgentId)
@@ -1400,6 +1577,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     )
                 }
                 ensureWalletObservers(agentId)
+                startAppUpdateObserver(_uiState.value.adminUid, profile.userUid)
             }.onFailure { err ->
                 _uiState.update {
                     it.copy(
@@ -1430,6 +1608,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 walletStatusMsg = "লগআউট সম্পন্ন হয়েছে।"
             )
         }
+        startAppUpdateObserver(_uiState.value.adminUid, "")
     }
 
     fun submitWalletWithdraw(paymentMethod: String, accountNumber: String, amountText: String) {
@@ -1513,7 +1692,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun selectApiProvider(provider: com.example.data.NumberApiProvider) {
-        if (_uiState.value.activeProvider == provider) return
+        val state = _uiState.value
+        if (!state.isPanelActive(provider)) {
+            showToast("⛔ ${provider.displayName} প্যানেলটি অ্যাডমিন বন্ধ রেখেছেন!")
+            return
+        }
+        if (state.activeProvider == provider) return
         sp.edit().putString(KEY_ACTIVE_API_PROVIDER, provider.id).apply()
         _uiState.update { it.copy(activeProvider = provider) }
         showToast("🔄 Provider: ${provider.displayName}")
@@ -1525,9 +1709,14 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun toggleApiProvider() {
-        val providers = com.example.data.NumberApiProvider.entries
-        val idx = providers.indexOf(_uiState.value.activeProvider)
-        val next = providers[(idx + 1) % providers.size]
+        val state = _uiState.value
+        val activeList = com.example.data.NumberApiProvider.entries.filter { state.isPanelActive(it) }
+        if (activeList.isEmpty()) {
+            showToast("⛔ কোনো প্যানেল চালু নেই!")
+            return
+        }
+        val idx = activeList.indexOf(state.activeProvider)
+        val next = activeList[(idx + 1) % activeList.size]
         selectApiProvider(next)
     }
 
@@ -1803,10 +1992,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private fun startFbAutoHeartbeat() {
         fbAutoHeartbeatJob?.cancel()
         fbAutoHeartbeatJob = viewModelScope.launch {
-            delay(150L)
+            delay(320L)
             while (isActive && _uiState.value.isFbAutomationFlowActive) {
                 _webCommands.tryEmit(WebCommand.EvalMainJs("if(window.fbAutoPulse){window.fbAutoPulse();}"))
-                delay(240L)
+                delay(520L)
             }
         }
     }
@@ -2328,7 +2517,18 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         resetSessionInternal(rotateDevice = false)
     }
 
-    private fun resetSessionInternal(rotateDevice: Boolean) {
+    private fun triggerAutoPostIdWebReset(reason: String) {
+        viewModelScope.launch {
+            delay(450L)
+            resetSessionInternal(rotateDevice = false, silentToast = true)
+            showToast("🔄 $reason • WebView Cleared")
+        }
+    }
+
+    private fun resetSessionInternal(
+        rotateDevice: Boolean,
+        silentToast: Boolean = false
+    ) {
         cancelAllBgChecks()
         stopOtpPolling()
         stopMailModOtpPolling()
@@ -2343,7 +2543,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         autoPpHeartbeatJob?.cancel()
         autoPpHeartbeatJob = null
         val curProxy = AppProxyEngine.runtimeState.value
-        if (curProxy.isConnected && (proxyStartedByAutoFlow || curProxy.autoCountryProxyEnabled)) {
+        if (curProxy.isConnected && proxyStartedByAutoFlow) {
             AppProxyEngine.stop(appContext)
         }
         proxyStartedByAutoFlow = false
@@ -2388,13 +2588,15 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         _webCommands.tryEmit(WebCommand.ClearSession(effectiveUa))
         _webCommands.tryEmit(WebCommand.ApplyFbLocale(_uiState.value.fbLocale, reloadCurrent = false))
         OtpForegroundService.ensureRunning(appContext, "Live OTP & Automation monitor running")
-        if (rotateDevice) {
-            showToast("🆔 New Device ID: ${identity.label} [${identity.deviceId.take(8)}]")
-        } else {
-            showToast(
-                if (nextUseReal) "🧹 Session Cleared (Real Phone Locked)"
-                else "🧹 Session Cleared (Device Locked: ${identity.label})"
-            )
+        if (!silentToast) {
+            if (rotateDevice) {
+                showToast("🆔 New Device ID: ${identity.label} [${identity.deviceId.take(8)}]")
+            } else {
+                showToast(
+                    if (nextUseReal) "🧹 Session Cleared (Real Phone Locked)"
+                    else "🧹 Session & IP Cleared (Device Locked: ${identity.label})"
+                )
+            }
         }
     }
 
@@ -2743,21 +2945,27 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         if (state.isAllocatingNumber || state.isVerifyingNumber) return
 
         val effectiveLockCfg = com.example.data.AgentLockManager.getEffectiveConfig(appContext)
+        fun isPanelEnabled(p: com.example.data.NumberApiProvider): Boolean {
+            if (!state.isPanelActive(p)) return false
+            return !effectiveLockCfg.isLocked || effectiveLockCfg.isPanelActive(p)
+        }
         fun keyForProvider(p: com.example.data.NumberApiProvider): String {
+            if (!isPanelEnabled(p)) return ""
             val fromState = state.apiKeyFor(p).trim()
             if (fromState.isNotEmpty()) return fromState
             if (!effectiveLockCfg.isLocked) return ""
-            return when (p) {
-                com.example.data.NumberApiProvider.STEX -> effectiveLockCfg.stexApiKey.trim()
-                com.example.data.NumberApiProvider.MK_NETWORK -> effectiveLockCfg.mkApiKey.trim()
-                com.example.data.NumberApiProvider.SL_VIRTUAL -> effectiveLockCfg.slApiKey.trim()
-                com.example.data.NumberApiProvider.ARZEN_SMS -> effectiveLockCfg.arzenApiKey.trim()
-            }
+            return effectiveLockCfg.activeKey(p).trim()
         }
 
         val initialRoute = RcApiClient.resolveRangeRoute(rangeStr, state.activeProvider)
-        val provider = if (!initialRoute.wasPrefixed && keyForProvider(initialRoute.provider).isEmpty()) {
-            com.example.data.NumberApiProvider.entries.firstOrNull { keyForProvider(it).isNotEmpty() }
+        if (initialRoute.wasPrefixed && !isPanelEnabled(initialRoute.provider)) {
+            _uiState.update { it.copy(resultStatus = "⛔ ${initialRoute.provider.shortLabel} Admin OFF") }
+            showToast("⛔ ${initialRoute.provider.displayName} প্যানেলটি অ্যাডমিন বন্ধ রেখেছেন!")
+            notifyFloatingNumberResult(null)
+            return
+        }
+        val provider = if (!initialRoute.wasPrefixed && (!isPanelEnabled(initialRoute.provider) || keyForProvider(initialRoute.provider).isEmpty())) {
+            com.example.data.NumberApiProvider.entries.firstOrNull { isPanelEnabled(it) && keyForProvider(it).isNotEmpty() }
                 ?: initialRoute.provider
         } else {
             initialRoute.provider
@@ -2769,11 +2977,49 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             return
         }
 
+        if (!isPanelEnabled(provider)) {
+            _uiState.update { it.copy(resultStatus = "⛔ ${provider.shortLabel} Admin OFF") }
+            showToast("⛔ ${provider.displayName} প্যানেলটি অ্যাডমিন বন্ধ রেখেছেন!")
+            notifyFloatingNumberResult(null)
+            return
+        }
+
         val apiKey = keyForProvider(provider)
         if (apiKey.isEmpty()) {
-            _uiState.update { it.copy(resultStatus = "Result: Set ${provider.shortLabel} Key!") }
-            showToast("⚠️ অনুগ্রহ করে Menu থেকে ${provider.displayName} API Key সেট করুন!")
-            notifyFloatingNumberResult(null)
+            if (effectiveLockCfg.isLocked) {
+                viewModelScope.launch {
+                    com.example.data.AgentLockManager.refreshLiveConfigIfNeeded(
+                        context = appContext,
+                        db = FirebaseManager.getFirestore(appContext),
+                        force = true
+                    )
+                    val refreshed = com.example.data.AgentLockManager.getConfig(appContext)
+                    val syncedKey = refreshed.activeKey(provider).trim()
+                    if (syncedKey.isNotEmpty()) {
+                        _uiState.update {
+                            it.copy(
+                                stexActive = refreshed.stexActive,
+                                mkActive = refreshed.mkActive,
+                                slActive = refreshed.slActive,
+                                arzenActive = refreshed.arzenActive,
+                                stexApiKey = refreshed.stexApiKey,
+                                mkApiKey = refreshed.mkApiKey,
+                                slApiKey = refreshed.slApiKey,
+                                arzenApiKey = refreshed.arzenApiKey
+                            )
+                        }
+                        executeNumberAllocation(rangeStr)
+                    } else {
+                        _uiState.update { it.copy(resultStatus = "⚠️ ${provider.shortLabel} Key Not Configured") }
+                        showToast("⚠️ এজেন্ট প্যানেলে ${provider.displayName} API Key পাওয়া যায়নি!")
+                        notifyFloatingNumberResult(null)
+                    }
+                }
+            } else {
+                _uiState.update { it.copy(resultStatus = "Result: Set ${provider.shortLabel} Key!") }
+                showToast("⚠️ অনুগ্রহ করে Menu থেকে ${provider.displayName} API Key সেট করুন!")
+                notifyFloatingNumberResult(null)
+            }
             return
         }
 
@@ -3526,6 +3772,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         sp.edit().putString(KEY_SAVED_SHEET, updated).apply()
         _uiState.update { it.copy(savedSheetData = updated) }
         showToast("✅ শিটে সেভ হয়েছে! (View Sheet থেকে ডাউনলোড করতে পারবেন)")
+        triggerAutoPostIdWebReset("Account Saved")
     }
 
     fun clearSheetData() {
@@ -4550,8 +4797,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             "en_US"
         }
 
-        val dynamicSpeedInterval = (85.0 / speed).toInt().coerceIn(25, 1500)
-        val stepClickDelay = (35.0 / speed).toInt().coerceIn(10, 1000)
+        val dynamicSpeedInterval = (760.0 / speed).toInt().coerceIn(360, 2800)
+        val stepClickDelay = (760.0 / speed).toInt().coerceIn(360, 2800)
 
         return """
             (function() {
@@ -4566,8 +4813,20 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 }
                 window.fbAutoRunnerStarted = true;
 
+                function isPageBusy() {
+                    try {
+                        var spinners = document.querySelectorAll('[role="progressbar"], [aria-busy="true"], [data-visualcompletion="loading-state"]');
+                        for (var i = 0; i < spinners.length; i++) {
+                            var s = spinners[i];
+                            if (s.offsetWidth > 0 && s.offsetHeight > 0) return true;
+                        }
+                    } catch (e) {}
+                    return false;
+                }
+
                 function setVal(element, value) {
                     if (!element) return;
+                    try { element.focus(); } catch (e) {}
                     try {
                         var valueSetter = Object.getOwnPropertyDescriptor(element, 'value')?.set ||
                             Object.getOwnPropertyDescriptor(Object.getPrototypeOf(element), 'value')?.set ||
@@ -4578,6 +4837,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     }
                     try { element.dispatchEvent(new Event('input', { bubbles: true })); } catch (e) {}
                     try { element.dispatchEvent(new Event('change', { bubbles: true })); } catch (e) {}
+                    try { element.dispatchEvent(new Event('blur', { bubbles: true })); } catch (e) {}
+                    if ((element.value || '') !== value) {
+                        try { element.value = value; element.dispatchEvent(new Event('input', { bubbles: true })); } catch (e3) {}
+                    }
                 }
 
                 function performDomClick(el) {
@@ -4949,6 +5212,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
                 function stepRunner() {
                     var now = Date.now();
+                    if (window.__rcStepLockUntil && now < window.__rcStepLockUntil) {
+                        return;
+                    }
+                    if (isPageBusy()) {
+                        return;
+                    }
                     var currentHost = (window.location && window.location.hostname ? window.location.hostname : '').toLowerCase();
                     var currentPath = (window.location && window.location.pathname ? window.location.pathname : '').toLowerCase();
                     if (currentHost === 'mbasic.facebook.com' ||
@@ -4962,8 +5231,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     // Step 1: Detect and click Create Account on limited.facebook.com landing / login page
                     var mbasicCreate = findMbasicCreateButton();
                     if (mbasicCreate) {
-                        if (!window.__rcLastCreateClick || (now - window.__rcLastCreateClick) > 3000) {
+                        if (!window.__rcLastCreateClick || (now - window.__rcLastCreateClick) > 3200) {
                             window.__rcLastCreateClick = now;
+                            window.__rcStepLockUntil = now + 1100;
                             window.__rcCreateClicked = true;
                             if (isMbasicLink(mbasicCreate)) {
                                 window.location.replace('${Z.FACEBOOK_REG_URL}locale=$safeLocaleParam');
@@ -4977,8 +5247,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     // Step 2: Detect and click Get Started on the Join Facebook splash screen
                     var mbasicStarted = findMbasicGetStartedButton();
                     if (mbasicStarted) {
-                        if (!window.__rcLastGetStartedClick || (now - window.__rcLastGetStartedClick) > 2500) {
+                        if (!window.__rcLastGetStartedClick || (now - window.__rcLastGetStartedClick) > 2800) {
                             window.__rcLastGetStartedClick = now;
+                            window.__rcStepLockUntil = now + 1000;
                             window.__rcGetStartedClicked = true;
                             performDomClick(mbasicStarted);
                         }
@@ -4999,6 +5270,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     if (fNameInput && fNameInput.offsetWidth > 0 && (!fNameInput.value || !done.name)) {
                         done.name = true;
                         done.firstName = true;
+                        window.__rcStepLockUntil = now + 900;
                         setVal(fNameInput, "$safeFName");
                         if (lNameInput && lNameInput.offsetWidth > 0) {
                             done.lastName = true;
@@ -5008,6 +5280,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                         return;
                     } else if (lNameInput && lNameInput.offsetWidth > 0 && (!lNameInput.value || !done.lastName)) {
                         done.lastName = true;
+                        window.__rcStepLockUntil = now + 900;
                         setVal(lNameInput, "$safeLName");
                         setTimeout(function() { triggerNext(); }, $stepClickDelay);
                         return;
@@ -5020,6 +5293,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     var birthdayInput = document.querySelector('input[name="birthday"], input[type="date"]');
                     if (year && year.offsetWidth > 0 && !done.birthday) {
                         done.birthday = true;
+                        window.__rcStepLockUntil = now + 900;
                         year.value = '$birthYear';
                         if (month) month.value = '$birthMonth';
                         if (day) day.value = '$birthDay';
@@ -5030,6 +5304,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                         return;
                     } else if (birthdayInput && birthdayInput.offsetWidth > 0 && !done.birthday) {
                         done.birthday = true;
+                        window.__rcStepLockUntil = now + 900;
                         var bMonthStr = '$birthMonth'.padStart(2, '0');
                         var bDayStr = '$birthDay'.padStart(2, '0');
                         setVal(birthdayInput, '$birthYear-' + bMonthStr + '-' + bDayStr);
@@ -5046,6 +5321,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                         } else if (phoneInput.value.length >= 6 && !done.phoneNext) {
                             done.phoneNext = true;
                             window.__rcPhoneSubmitted = true;
+                            window.__rcStepLockUntil = now + 1000;
                             unlockWebPhoneInputCurtain();
                             setTimeout(function() { triggerNext(); }, $stepClickDelay);
                         }
@@ -5062,6 +5338,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                         );
                         if (isRadioAreaVisible) {
                             done.gender = true;
+                            window.__rcStepLockUntil = now + 900;
                             if (genderLabel && genderLabel !== genderRadio) {
                                 try { genderLabel.click(); } catch (e) {}
                             }
@@ -5075,7 +5352,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                         var roleRadios = document.querySelectorAll('div[role="radio"], [role="radiogroup"] [role="button"], span[role="radio"]');
                         if (roleRadios && roleRadios.length >= 2) {
                             var femaleRe = /^(female|woman|নারী|মহিলা|স্ত্রী|महिला|स्त्री|perempuan|wanita|أنثى|mujer|femme|feminino|weiblich|donna|kadın|nữ|ผู้หญิง|babae|женский|жіноча|خاتون|زن|महिला|பெண்|మహిళ|સ્ત્રી|ਔਰਤ|ಮಹಿಳೆ|സ്ത്രീ|ස්ත්‍රී|အမျိုးသမီး|ស្រី|女|女性|여|여성|kobieta|vrouw|kvinna|kvinne|kvinde|nainen|žena|nő|femeie|γυναίκα|נקבה|mwanamke|mace|ሴት|vroulik)$/i;
-                            var maleRe = /^(male|man|পুরুষ|ছেলে|पुरुष|laki-laki|pria|lelaki|ذكر|hombre|homme|masculino|männlich|uomo|erkek|nam|ผู้ชาย|lalaki|мужской|чоловіча|مرد|पुरुष|ஆண்|పురుషుడు|પુરુષ|ਪੁਰਸ਼|ಪುರುಷ|പുരുഷൻ|පුරුෂ|အမျိုးသား|ប្រុស|男|男性|남|남성|mężczyzna|man|mand|mies|muž|férfi|bărbat|άνδρας|זכר|mwanamume|namiji|ወንድ|manlik)$/i;
+                            var maleRe = /^(male|man|পুরুষ|ছেলে|पुरुष|laki-laki|pria|lelaki|ذكر|hombre|homme|masculino|männlich|uomo|erkek|nam|ผู้ชาย|lalaki|мужской|чоловіча|مرد|पुरुष|ஆண்|పురుషుడు|પુરુષ|ਪੁਰਸ਼|ಪುരുಷ|പുരുഷൻ|පුරුෂ|အမျိုးသား|ប្រុស|男|男性|남|남성|mężczyzna|man|mand|mies|muž|férfi|bărbat|άνδρας|זכר|mwanamume|namiji|ወንድ|manlik)$/i;
                             var targetRe = ("$genderType" === "female") ? femaleRe : maleRe;
                             var hasFemale = false, hasMale = false, matchedRoleEl = null;
                             for (var rIdx = 0; rIdx < roleRadios.length; rIdx++) {
@@ -5088,6 +5365,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                             }
                             if (hasFemale && hasMale && matchedRoleEl) {
                                 done.gender = true;
+                                window.__rcStepLockUntil = now + 900;
                                 try { matchedRoleEl.click(); } catch (e) {}
                                 matchedRoleEl.dispatchEvent(new Event('change', { bubbles: true }));
                                 setTimeout(function() { triggerNext(); }, $stepClickDelay);
@@ -5109,6 +5387,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                         }
                         if (passInput.value.length === 0) {
                             done.pass = true;
+                            window.__rcStepLockUntil = now + 900;
                             setVal(passInput, p);
                             setTimeout(function() { triggerNext(); }, $stepClickDelay);
                         }
@@ -5132,6 +5411,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                             var aTxt = (ab.innerText || ab.value || ab.getAttribute('aria-label') || '').trim().toLowerCase();
                             if (agreeList.indexOf(aTxt) !== -1) {
                                 done.agree = true;
+                                window.__rcStepLockUntil = now + 1200;
                                 setTimeout(function() { performDomClick(ab); }, $stepClickDelay);
                                 return;
                             }
@@ -5145,7 +5425,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     var fbObs = new MutationObserver(function() {
                         if (!window.__fbMutPending) {
                             window.__fbMutPending = true;
-                            setTimeout(function() { window.__fbMutPending = false; stepRunner(); }, 25);
+                            setTimeout(function() { window.__fbMutPending = false; stepRunner(); }, 180);
                         }
                     });
                     if (document.documentElement) fbObs.observe(document.documentElement, { childList: true, subtree: true });
@@ -5944,6 +6224,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         autoUidCheckCloseJob?.cancel()
         uidCheckJob?.cancel()
         agentLockObserverJob?.cancel()
+        appUpdateObserverJob?.cancel()
+        appUpdateDownloadJob?.cancel()
         broadcastNoticesJob?.cancel()
         walletProfileJob?.cancel()
         walletHistoryJob?.cancel()

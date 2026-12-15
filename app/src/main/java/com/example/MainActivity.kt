@@ -128,6 +128,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.data.AgentLockManager
 import com.example.data.AppProxyEngine
 import com.example.data.CheckerProfileManager
+import com.example.data.DeviceIdentityManager
 import com.example.data.IntegrityGuard
 import com.example.data.LinkGuard
 import com.example.data.NoticeItem
@@ -141,21 +142,25 @@ import com.example.data.normalizeLimitedFacebookUrl
 import com.google.firebase.Firebase
 import com.google.firebase.auth.auth
 import com.example.service.BackgroundPollingEngine
+import com.example.ui.components.AppUpdatePromptDialog
 import com.example.ui.components.BackgroundActiveWebView
 import com.example.ui.components.ControlPanel
 import com.example.ui.components.HalfScreenSheetEditor
 import com.example.ui.components.RcDialogsHost
 import com.example.ui.components.RcDrawerContent
+import com.example.ui.components.WalletStartupAuthScreen
 import kotlin.math.roundToInt
 import com.example.ui.theme.LocalRcPalette
 import com.example.ui.theme.MyApplicationTheme
 import com.example.viewmodel.ActiveDialog
 import com.example.viewmodel.MainViewModel
 import com.example.viewmodel.WebCommand
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.io.ByteArrayInputStream
 import java.io.File
 
@@ -593,6 +598,26 @@ fun RcCreateFbApp(
     var isAppInBackground by remember { mutableStateOf(false) }
     val lifecycleOwner = LocalLifecycleOwner.current
 
+    fun deleteDefaultMainChromiumData(ctx: Context) {
+        try {
+            val dataDir = ctx.dataDir ?: ctx.filesDir.parentFile ?: return
+            val defaultWebDir = File(dataDir, "app_webview/Default")
+            if (defaultWebDir.exists()) {
+                listOf("Local Storage", "Session Storage", "IndexedDB", "Service Worker", "Cookies", "Cookies-journal").forEach { sub ->
+                    try { File(defaultWebDir, sub).deleteRecursively() } catch (_: Throwable) {}
+                }
+            }
+            val webCacheDir = File(ctx.cacheDir, "WebView")
+            if (webCacheDir.exists()) {
+                try { webCacheDir.deleteRecursively() } catch (_: Throwable) {}
+            }
+            val chromiumCacheDir = File(ctx.cacheDir, "org.chromium.android_webview")
+            if (chromiumCacheDir.exists()) {
+                try { chromiumCacheDir.deleteRecursively() } catch (_: Throwable) {}
+            }
+        } catch (_: Throwable) {}
+    }
+
     fun wakeAllActiveAutomations(uiState: com.example.viewmodel.MainUiState) {
         mainWebView?.wakeForBackground()
         if (uiState.isFbAutomationFlowActive) {
@@ -817,39 +842,36 @@ fun RcCreateFbApp(
                         clearHistory()
                     }
                     mountAutoPpWebView = false
-                    try {
-                        WebStorage.getInstance().deleteAllData()
-                    } catch (_: Exception) {}
-                    val finishClearSession: () -> Unit = {
+                    mountMainWebView = false
+                    val oldMain = mainWebView
+                    mainWebView = null
+                    oldMain?.apply {
+                        stopLoading()
+                        clearCache(true)
+                        clearFormData()
+                        clearHistory()
+                    }
+                    scope.launch {
                         try {
-                            CookieManager.getInstance().flush()
+                            WebStorage.getInstance().deleteAllData()
+                        } catch (_: Exception) {}
+                        try {
+                            val cm = CookieManager.getInstance()
+                            cm.removeAllCookies(null)
+                            cm.removeSessionCookies(null)
+                            cm.flush()
                         } catch (_: Throwable) {}
+                        withContext(Dispatchers.IO) {
+                            deleteDefaultMainChromiumData(context)
+                        }
                         val currentLocale = viewModel.uiState.value.fbLocale
                         applyFacebookLocaleCookies(currentLocale)
                         mainCrashCount = 0
-                        val wv = mainWebView
-                        if (wv != null && mountMainWebView) {
-                            wv.apply {
-                                stopLoading()
-                                settings.userAgentString = cmd.newUserAgent
-                                clearCache(true)
-                                clearFormData()
-                                clearHistory()
-                                val freshUrl = "${Z.FACEBOOK_MOBILE_URL}?locale=$currentLocale"
-                                lastMainUrl = freshUrl
-                                loadUrl(freshUrl)
-                            }
-                        } else {
-                            lastMainUrl = "${Z.FACEBOOK_MOBILE_URL}?locale=$currentLocale"
-                            mountMainWebView = true
-                        }
-                    }
-                    try {
-                        CookieManager.getInstance().removeAllCookies {
-                            finishClearSession()
-                        }
-                    } catch (_: Throwable) {
-                        finishClearSession()
+                        val freshUrl = "${Z.FACEBOOK_MOBILE_URL}?locale=$currentLocale"
+                        lastMainUrl = freshUrl
+                        pendingMainUrl = freshUrl
+                        mainWebViewGen++
+                        mountMainWebView = true
                     }
                 }
                 is WebCommand.PrewarmBgSlot -> {
@@ -1655,6 +1677,7 @@ fun RcCreateFbApp(
                                                 super.onPageCommitVisible(view, url)
                                                 viewModel.checkCookiesForFirstUid(readMergedFacebookCookies())
                                                 if (!url.isNullOrBlank() && url != "about:blank") {
+                                                    view?.evaluateJavascript(DeviceIdentityManager.buildWebRtcBlockScript(), null)
                                                     val spoofJs = viewModel.getCurrentDeviceSpoofScript()
                                                     if (spoofJs.isNotEmpty()) {
                                                         view?.evaluateJavascript(spoofJs, null)
@@ -1668,6 +1691,7 @@ fun RcCreateFbApp(
                                                 if (!url.isNullOrBlank() && url != "about:blank") {
                                                     lastMainUrl = url
                                                     mainCrashCount = 0
+                                                    view?.evaluateJavascript(DeviceIdentityManager.buildWebRtcBlockScript(), null)
                                                     val spoofJs = viewModel.getCurrentDeviceSpoofScript()
                                                     if (spoofJs.isNotEmpty()) {
                                                         view?.evaluateJavascript(spoofJs, null)
@@ -2024,6 +2048,37 @@ fun RcCreateFbApp(
         onSubmitWithdraw = { method, account, amountText ->
             viewModel.submitWalletWithdraw(method, account, amountText)
         }
+        )
+    }
+
+    // Mandatory Launch Login / Sign Up Gate when Withdraw is ON
+    if (state.requiresStartupAuth) {
+        WalletStartupAuthScreen(
+            state = state,
+            onLoginOrRegister = { username, password, isSignUp ->
+                viewModel.loginOrRegisterWalletUser(username, password, isSignUp)
+            },
+            onOpenTelegram = {
+                if (state.telegramChannelUrl.isNotBlank()) {
+                    LinkGuard.openChannelUrl(context, state.telegramChannelUrl)
+                }
+            }
+        )
+    }
+
+    // In-App Update Prompt from Admin "Publish Update"
+    val pendingUpdate = state.appUpdateDoc
+    if (pendingUpdate != null &&
+        pendingUpdate.versionCode > BuildConfig.VERSION_CODE &&
+        state.isAppEnabled &&
+        (pendingUpdate.mandatory || state.updateDismissedVersionCode != pendingUpdate.versionCode)
+    ) {
+        AppUpdatePromptDialog(
+            updateDoc = pendingUpdate,
+            downloadState = state.updateDownloadState,
+            onStartUpdate = { viewModel.startInAppUpdateDownload() },
+            onInstallReady = { viewModel.launchDownloadedUpdateApk() },
+            onDismissLater = { viewModel.dismissUpdatePromptTemporarily() }
         )
     }
 

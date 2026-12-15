@@ -449,3 +449,138 @@ test("Agent broadcast notices validate schema, immutability, list, and delete", 
     unauthDb.collection("agents").doc(agentId).collection("notices").doc(noticeId).delete()
   );
 });
+
+test("Admin can toggle individual agent panels and publish app updates securely", async () => {
+  const adminDb = testEnv.authenticatedContext(ADMIN_UID).firestore();
+  const otherAdminDb = testEnv.authenticatedContext(OTHER_ADMIN_UID).firestore();
+  const unauthDb = testEnv.unauthenticatedContext().firestore();
+  const created = new Date(Date.now() - 5000);
+  const updated = new Date(Date.now() - 1000);
+  const agentId = "ag_panel_toggle_01";
+
+  await assertSucceeds(
+    adminDb.collection("admins").doc(ADMIN_UID).collection("agents").doc(agentId).set({
+      adminUid: ADMIN_UID,
+      agentName: "PanelAgent",
+      stexApiKey: "k1",
+      mkApiKey: "k2",
+      slApiKey: "k3",
+      arzenApiKey: "k4",
+      status: "ACTIVE",
+      stexActive: true,
+      mkActive: false,
+      slActive: true,
+      arzenActive: false,
+      createdAt: created,
+      updatedAt: created,
+    })
+  );
+
+  await assertSucceeds(
+    adminDb.collection("agent_locks").doc(agentId).set({
+      adminUid: ADMIN_UID,
+      agentName: "PanelAgent",
+      status: "ACTIVE",
+      stexActive: true,
+      mkActive: false,
+      slActive: true,
+      arzenActive: false,
+      createdAt: created,
+      updatedAt: created,
+    })
+  );
+
+  await assertSucceeds(
+    adminDb.collection("admins").doc(ADMIN_UID).collection("agents").doc(agentId).update({
+      stexActive: false,
+      mkActive: true,
+      updatedAt: updated,
+    })
+  );
+
+  await assertSucceeds(
+    adminDb.collection("agent_locks").doc(agentId).update({
+      stexActive: false,
+      mkActive: true,
+      updatedAt: updated,
+    })
+  );
+
+  // App updates: owner can publish, update, delete; user can get; cannot list or spoof
+  await assertSucceeds(
+    adminDb.collection("app_updates").doc(ADMIN_UID).set({
+      adminUid: ADMIN_UID,
+      versionCode: 2,
+      versionName: "2.0",
+      apkUrl: "https://example.com/releases/rc-update-v2.apk",
+      notes: "Smooth FB create, strict IP shield & update",
+      mandatory: true,
+      createdAt: created,
+      updatedAt: created,
+    })
+  );
+
+  await assertSucceeds(unauthDb.collection("app_updates").doc(ADMIN_UID).get());
+  await assertFails(unauthDb.collection("app_updates").get());
+  await assertFails(
+    otherAdminDb.collection("app_updates").doc(ADMIN_UID).update({
+      versionCode: 99,
+      versionName: "99.0",
+      apkUrl: "https://evil.example/a.apk",
+      mandatory: true,
+      updatedAt: updated,
+    })
+  );
+  await assertFails(
+    adminDb.collection("app_updates").doc("bad_update").set({
+      adminUid: ADMIN_UID,
+      versionCode: 2,
+      versionName: "2.0",
+      apkUrl: "ftp://invalid-scheme/app.apk",
+      mandatory: false,
+      createdAt: created,
+      updatedAt: created,
+    })
+  );
+  await assertSucceeds(
+    adminDb.collection("app_updates").doc(ADMIN_UID).update({
+      versionCode: 3,
+      versionName: "2.1",
+      apkUrl: "https://example.com/releases/rc-update-v3.apk",
+      notes: "Patch release",
+      mandatory: true,
+      updatedAt: updated,
+    })
+  );
+  await assertSucceeds(adminDb.collection("app_updates").doc(ADMIN_UID).delete());
+
+  // Targeted per-user updates: owner can write/list/delete; specific user can get; others cannot list or tamper
+  const targetUserUid = "worker_ali_1";
+  const userUpdateRef = adminDb.collection("app_updates").doc(ADMIN_UID).collection("user_updates").doc(targetUserUid);
+  await assertSucceeds(
+    userUpdateRef.set({
+      adminUid: ADMIN_UID,
+      versionCode: 4,
+      versionName: "2.2-vip",
+      apkUrl: "https://example.com/releases/rc-user-v4.apk",
+      notes: "Custom build for worker_ali_1",
+      mandatory: true,
+      createdAt: created,
+      updatedAt: created,
+    })
+  );
+  await assertSucceeds(
+    unauthDb.collection("app_updates").doc(ADMIN_UID).collection("user_updates").doc(targetUserUid).get()
+  );
+  await assertSucceeds(
+    adminDb.collection("app_updates").doc(ADMIN_UID).collection("user_updates").get()
+  );
+  await assertFails(
+    unauthDb.collection("app_updates").doc(ADMIN_UID).collection("user_updates").get()
+  );
+  await assertFails(
+    otherAdminDb.collection("app_updates").doc(ADMIN_UID).collection("user_updates").doc(targetUserUid).delete()
+  );
+  await assertSucceeds(userUpdateRef.delete());
+});
+

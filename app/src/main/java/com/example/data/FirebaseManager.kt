@@ -135,6 +135,18 @@ data class AppControlStatus(
     val telegramUrl: String = FirebaseConfig.DEFAULT_TELEGRAM_URL
 )
 
+@Keep
+@IgnoreExtraProperties
+data class AppUpdateDoc(
+    @DocumentId val id: String = "",
+    val adminUid: String = "",
+    val versionCode: Int = 0,
+    val versionName: String = "",
+    val apkUrl: String = "",
+    val notes: String = "",
+    val mandatory: Boolean = false
+)
+
 object FirebaseManager {
 
     fun getFirestore(context: Context): FirebaseFirestore {
@@ -237,6 +249,14 @@ object FirebaseManager {
                     mkApiKey = keysJson?.optString(K.payloadKeyMk, "")?.trim() ?: lock.mkApiKey,
                     slApiKey = keysJson?.optString(K.payloadKeySl, "")?.trim() ?: lock.slApiKey,
                     arzenApiKey = keysJson?.optString(K.payloadKeyArzen, "")?.trim() ?: lock.arzenApiKey,
+                    stexActive = (lockDoc?.stexActive ?: true) &&
+                        (keysJson?.optBoolean(K.payloadKeyStexOn, true) ?: true),
+                    mkActive = (lockDoc?.mkActive ?: true) &&
+                        (keysJson?.optBoolean(K.payloadKeyMkOn, true) ?: true),
+                    slActive = (lockDoc?.slActive ?: true) &&
+                        (keysJson?.optBoolean(K.payloadKeySlOn, true) ?: true),
+                    arzenActive = (lockDoc?.arzenActive ?: true) &&
+                        (keysJson?.optBoolean(K.payloadKeyArzenOn, true) ?: true),
                     channelMode = effectiveMode,
                     channelUrl = effectiveCustomUrl,
                     withdrawEnabled = effectiveWithdraw
@@ -287,6 +307,28 @@ object FirebaseManager {
         )
     }
 
+    private fun mapAgentFallbackNoticesDoc(snap: DocumentSnapshot): List<NoticeItem> {
+        if (!snap.exists()) return emptyList()
+        val rawItems = snap.get(K.fldNoticeItems) as? List<*> ?: return emptyList()
+        return rawItems.mapNotNull { entry ->
+            val map = entry as? Map<*, *> ?: return@mapNotNull null
+            val seqId = (map[K.fldNoticeSeqId] as? Number)?.toLong() ?: 0L
+            if (seqId <= 0L) return@mapNotNull null
+            val rawTitle = (map[K.fldTitle] as? String)?.trim().orEmpty()
+            val rawMsg = (map[K.fldMessage] as? String)?.trim().orEmpty()
+            if (rawTitle.isEmpty() && rawMsg.isEmpty()) return@mapNotNull null
+            val displayTitle = if (rawTitle.isNotEmpty()) "[Agent] $rawTitle" else "[Agent Notice]"
+            val combinedText = if (rawMsg.isNotEmpty()) "$displayTitle\n$rawMsg" else displayTitle
+            val ts = (map[K.fldCreatedAt] as? Number)?.toLong()?.takeIf { it > 0L } ?: (seqId / 1000L)
+            NoticeItem(
+                id = seqId,
+                timeSec = ts,
+                type = "text",
+                text = combinedText
+            )
+        }
+    }
+
     suspend fun fetchBroadcastNoticesOnce(context: Context): List<NoticeItem>? = withContext(Dispatchers.IO) {
         val appCtx = context.applicationContext
         val lock = AgentLockManager.getConfig(appCtx)
@@ -316,7 +358,7 @@ object FirebaseManager {
                 emptyList()
             }
 
-            val agentList = if (cleanAgentId.isNotEmpty()) {
+            val agentPrimaryList = if (cleanAgentId.isNotEmpty()) {
                 try {
                     val agentSnap = db.collection(K.colAgents)
                         .document(cleanAgentId)
@@ -337,8 +379,27 @@ object FirebaseManager {
                 emptyList()
             }
 
+            val agentFallbackList = if (cleanAgentId.isNotEmpty()) {
+                try {
+                    val fbSnap = db.collection(K.colAgents)
+                        .document(cleanAgentId)
+                        .collection(K.colAgentRates)
+                        .document(K.docAgentNoticesFallback)
+                        .get()
+                        .await()
+                    anySuccess = true
+                    mapAgentFallbackNoticesDoc(fbSnap)
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    emptyList()
+                }
+            } else {
+                emptyList()
+            }
+
             if (!anySuccess) null
-            else (adminList + agentList)
+            else (adminList + agentPrimaryList + agentFallbackList)
                 .distinctBy { it.id }
                 .sortedByDescending { it.id }
                 .take(80)
@@ -379,7 +440,7 @@ object FirebaseManager {
                     emit(emptyList())
                 }
 
-            val agentFlow: Flow<List<NoticeItem>> = if (cleanAgentId.isNotEmpty()) {
+            val agentPrimaryFlow: Flow<List<NoticeItem>> = if (cleanAgentId.isNotEmpty()) {
                 db.collection(K.colAgents)
                     .document(cleanAgentId)
                     .collection(K.colAgentNotices)
@@ -405,9 +466,24 @@ object FirebaseManager {
                 flowOf(emptyList())
             }
 
+            val agentFallbackFlow: Flow<List<NoticeItem>> = if (cleanAgentId.isNotEmpty()) {
+                db.collection(K.colAgents)
+                    .document(cleanAgentId)
+                    .collection(K.colAgentRates)
+                    .document(K.docAgentNoticesFallback)
+                    .snapshots()
+                    .map { snap -> mapAgentFallbackNoticesDoc(snap) }
+                    .catch { error ->
+                        if (error is CancellationException) throw error
+                        emit(emptyList())
+                    }
+            } else {
+                flowOf(emptyList())
+            }
+
             emitAll(
-                combine(adminFlow, agentFlow) { adminList, agentList ->
-                    (adminList + agentList)
+                combine(adminFlow, agentPrimaryFlow, agentFallbackFlow) { adminList, primaryList, fallbackList ->
+                    (adminList + primaryList + fallbackList)
                         .distinctBy { it.id }
                         .sortedByDescending { it.id }
                         .take(80)
@@ -419,6 +495,113 @@ object FirebaseManager {
                 .firstOrNull()
             if (firestoreError == null && error is CancellationException) throw error
             handleFirestoreError(firestoreError ?: error, OperationType.LIST, K.colBroadcastNotices)
+        }
+    }
+
+    private fun parseAppUpdateSnap(snap: DocumentSnapshot): AppUpdateDoc? {
+        if (!snap.exists()) return null
+        val versionCode = (snap.get(K.fldVersionCode) as? Number)?.toInt() ?: 0
+        val versionName = snap.getString(K.fldVersionName)?.trim().orEmpty()
+        val apkUrl = AgentLockManager.sanitizeHttpUrl(snap.getString(K.fldApkUrl).orEmpty())
+        if (versionCode <= 0 || apkUrl.isEmpty()) return null
+        return AppUpdateDoc(
+            id = snap.id,
+            adminUid = snap.getString(K.fldAdminUid)?.trim().orEmpty(),
+            versionCode = versionCode,
+            versionName = versionName.ifBlank { versionCode.toString() },
+            apkUrl = apkUrl,
+            notes = snap.getString(K.fldNotes)?.trim().orEmpty(),
+            mandatory = snap.getBoolean(K.fldMandatory) ?: false
+        )
+    }
+
+    fun observeAppUpdate(
+        context: Context,
+        adminUid: String,
+        userUid: String = ""
+    ): Flow<AppUpdateDoc?> {
+        val cleanAdmin = adminUid.trim()
+        val cleanUser = userUid.trim()
+        if (cleanAdmin.isEmpty()) return flowOf(null)
+        return flow {
+            val db = getFirestore(context.applicationContext)
+            val globalFlow = db.collection(K.colAppUpdates)
+                .document(cleanAdmin)
+                .snapshots()
+                .map { snap -> parseAppUpdateSnap(snap) }
+                .catch { e ->
+                    if (e is CancellationException) throw e
+                    emit(null)
+                }
+
+            val userFlow = if (cleanUser.isNotEmpty()) {
+                db.collection(K.colAppUpdates)
+                    .document(cleanAdmin)
+                    .collection(K.colUserUpdates)
+                    .document(cleanUser)
+                    .snapshots()
+                    .map { snap -> parseAppUpdateSnap(snap) }
+                    .catch { e ->
+                        if (e is CancellationException) throw e
+                        emit(null)
+                    }
+            } else {
+                flowOf(null)
+            }
+
+            val lock = AgentLockManager.getConfig(context.applicationContext)
+            val fallbackFlow: Flow<AppUpdateDoc?> = if (lock.isLocked && lock.agentId.isNotBlank()) {
+                db.collection(K.colAgents)
+                    .document(lock.agentId)
+                    .collection(K.colAgentRates)
+                    .document("app_update")
+                    .snapshots()
+                    .map { snap -> parseAppUpdateSnap(snap) }
+                    .catch { emit(null) }
+            } else {
+                flowOf(null)
+            }
+
+            emitAll(
+                combine(globalFlow, userFlow, fallbackFlow) { globalDoc, userDoc, fbDoc ->
+                    selectEffectiveAppUpdate(globalDoc ?: fbDoc, userDoc)
+                }
+            )
+        }.catch { e ->
+            if (e is CancellationException) throw e
+            emit(null)
+        }
+    }
+
+    internal fun selectEffectiveAppUpdate(
+        globalDoc: AppUpdateDoc?,
+        userDoc: AppUpdateDoc?
+    ): AppUpdateDoc? {
+        val validUser = userDoc?.takeIf { it.apkUrl.isNotBlank() && it.versionCode > 0 }
+        val validGlobal = globalDoc?.takeIf { it.apkUrl.isNotBlank() && it.versionCode > 0 }
+        return when {
+            validUser != null && validGlobal != null -> {
+                if (validUser.versionCode >= validGlobal.versionCode) validUser else validGlobal
+            }
+            validUser != null -> validUser
+            else -> validGlobal
+        }
+    }
+
+    suspend fun fetchAppUpdateOnce(context: Context, adminUid: String): AppUpdateDoc? = withContext(Dispatchers.IO) {
+        val cleanAdmin = adminUid.trim()
+        if (cleanAdmin.isEmpty()) return@withContext null
+        try {
+            val snap = getFirestore(context.applicationContext)
+                .collection(K.colAppUpdates)
+                .document(cleanAdmin)
+                .get()
+                .await()
+            parseAppUpdateSnap(snap)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            null
         }
     }
 

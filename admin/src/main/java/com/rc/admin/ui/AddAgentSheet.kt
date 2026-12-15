@@ -76,7 +76,11 @@ fun AddOrEditAgentSheet(
         channelUrl: String,
         username: String,
         password: String,
-        withdrawEnabled: Boolean
+        withdrawEnabled: Boolean,
+        stexActive: Boolean,
+        mkActive: Boolean,
+        slActive: Boolean,
+        arzenActive: Boolean
     ) -> Unit
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
@@ -88,6 +92,10 @@ fun AddOrEditAgentSheet(
     var mkKey by remember(editingAgent) { mutableStateOf(editingAgent?.mkApiKey ?: "") }
     var slKey by remember(editingAgent) { mutableStateOf(editingAgent?.slApiKey ?: "") }
     var arzenKey by remember(editingAgent) { mutableStateOf(editingAgent?.arzenApiKey ?: "") }
+    var stexActive by remember(editingAgent) { mutableStateOf(editingAgent?.stexActive ?: true) }
+    var mkActive by remember(editingAgent) { mutableStateOf(editingAgent?.mkActive ?: true) }
+    var slActive by remember(editingAgent) { mutableStateOf(editingAgent?.slActive ?: true) }
+    var arzenActive by remember(editingAgent) { mutableStateOf(editingAgent?.arzenActive ?: true) }
     var channelMode by remember(editingAgent) {
         mutableStateOf(
             when (editingAgent?.channelMode?.trim()?.uppercase()) {
@@ -281,7 +289,7 @@ fun AddOrEditAgentSheet(
             }
 
             Text(
-                text = "Panel API Keys (যেই প্যানেলগুলো দিতে চান সেগুলো দিন)",
+                text = "Panel API Keys & Panel ON/OFF (প্যানেল অনুযায়ী কী ও চালু/বন্ধ)",
                 color = AdminTextMuted,
                 fontSize = 12.sp,
                 fontWeight = FontWeight.SemiBold
@@ -295,6 +303,14 @@ fun AddOrEditAgentSheet(
                 },
                 label = { Text("STEX API Key") },
                 leadingIcon = { Icon(Icons.Filled.Key, contentDescription = null, tint = AdminTextMuted) },
+                trailingIcon = {
+                    Switch(
+                        checked = stexActive && stexKey.isNotBlank(),
+                        onCheckedChange = { stexActive = it },
+                        enabled = stexKey.isNotBlank(),
+                        modifier = Modifier.testTag("sheet_stex_active_switch")
+                    )
+                },
                 singleLine = true,
                 modifier = Modifier
                     .fillMaxWidth()
@@ -311,6 +327,14 @@ fun AddOrEditAgentSheet(
                 },
                 label = { Text("MK Network API Key") },
                 leadingIcon = { Icon(Icons.Filled.Key, contentDescription = null, tint = AdminTextMuted) },
+                trailingIcon = {
+                    Switch(
+                        checked = mkActive && mkKey.isNotBlank(),
+                        onCheckedChange = { mkActive = it },
+                        enabled = mkKey.isNotBlank(),
+                        modifier = Modifier.testTag("sheet_mk_active_switch")
+                    )
+                },
                 singleLine = true,
                 modifier = Modifier
                     .fillMaxWidth()
@@ -327,6 +351,14 @@ fun AddOrEditAgentSheet(
                 },
                 label = { Text("SL Virtual API Key") },
                 leadingIcon = { Icon(Icons.Filled.Key, contentDescription = null, tint = AdminTextMuted) },
+                trailingIcon = {
+                    Switch(
+                        checked = slActive && slKey.isNotBlank(),
+                        onCheckedChange = { slActive = it },
+                        enabled = slKey.isNotBlank(),
+                        modifier = Modifier.testTag("sheet_sl_active_switch")
+                    )
+                },
                 singleLine = true,
                 modifier = Modifier
                     .fillMaxWidth()
@@ -343,6 +375,14 @@ fun AddOrEditAgentSheet(
                 },
                 label = { Text("ArzenSms API Key") },
                 leadingIcon = { Icon(Icons.Filled.Key, contentDescription = null, tint = AdminTextMuted) },
+                trailingIcon = {
+                    Switch(
+                        checked = arzenActive && arzenKey.isNotBlank(),
+                        onCheckedChange = { arzenActive = it },
+                        enabled = arzenKey.isNotBlank(),
+                        modifier = Modifier.testTag("sheet_arzen_active_switch")
+                    )
+                },
                 singleLine = true,
                 modifier = Modifier
                     .fillMaxWidth()
@@ -481,7 +521,11 @@ fun AddOrEditAgentSheet(
                             if (channelMode == AdminAgentDoc.CHANNEL_MODE_CUSTOM) trimmedUrl else "",
                             cleanUser,
                             agentPassword,
-                            withdrawEnabled
+                            withdrawEnabled,
+                            stexActive && stexKey.isNotBlank(),
+                            mkActive && mkKey.isNotBlank(),
+                            slActive && slKey.isNotBlank(),
+                            arzenActive && arzenKey.isNotBlank()
                         )
                     },
                     enabled = !isWorking,

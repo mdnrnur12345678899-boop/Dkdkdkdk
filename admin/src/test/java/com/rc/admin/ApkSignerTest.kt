@@ -261,4 +261,66 @@ class ApkSignerTest {
             )
         )
     }
+
+    @Test
+    fun payloadEncodesPanelActiveFlagsAndUniversalUpdateBuildsEmptyPayload() {
+        val agentId = "ag_panel_flags_1"
+        val encoded = AgentApkBuilder.encodePayload(
+            stex = "s1",
+            mk = "m2",
+            sl = "l3",
+            arzen = "a4",
+            agentId = agentId,
+            channelMode = AdminAgentDoc.CHANNEL_MODE_GLOBAL,
+            channelUrl = "",
+            withdrawEnabled = true,
+            stexOn = true,
+            mkOn = false,
+            slOn = true,
+            arzenOn = false
+        )
+        val cipherBytes = Base64.getDecoder().decode(encoded)
+        val keyBytes = "rc_agent_lock_$agentId".toByteArray(Charsets.UTF_8)
+        val out = ByteArray(cipherBytes.size)
+        for (i in cipherBytes.indices) {
+            val k = keyBytes[i % keyBytes.size].toInt() and 0xFF
+            val mix = (i * 41 + 0x5D) and 0xFF
+            out[i] = ((cipherBytes[i].toInt() and 0xFF) xor k xor mix).toByte()
+        }
+        val decoded = String(out, Charsets.UTF_8)
+        assertTrue(decoded.contains("\"stexOn\":true"))
+        assertTrue(decoded.contains("\"mkOn\":false"))
+        assertTrue(decoded.contains("\"slOn\":true"))
+        assertTrue(decoded.contains("\"arzenOn\":false"))
+
+        val tempBaseApk = File.createTempFile("univ_base_", ".apk")
+        try {
+            ZipOutputStream(tempBaseApk.outputStream()).use { zos ->
+                zos.putNextEntry(ZipEntry("AndroidManifest.xml"))
+                zos.write("manifest".toByteArray())
+                zos.closeEntry()
+                zos.putNextEntry(ZipEntry("resources.arsc"))
+                zos.write("arsc".toByteArray())
+                zos.closeEntry()
+                zos.putNextEntry(ZipEntry("classes.dex"))
+                zos.write("dex".toByteArray())
+                zos.closeEntry()
+            }
+            val univDoc = AdminAgentDoc(
+                id = "__UNIVERSAL__",
+                adminUid = "adm_univ",
+                agentName = "Universal Update"
+            )
+            val identity = X509SelfSignedCert.generateInMemory("CN=UnivCheck")
+            val lockJson = String(
+                AgentApkBuilder.buildAgentLockJsonBytes(univDoc, tempBaseApk, identity.certificate.encoded),
+                Charsets.UTF_8
+            )
+            assertTrue(lockJson.contains("\"agentId\":\"__UNIVERSAL__\""))
+            assertTrue(lockJson.contains("\"payload\":\"\""))
+            assertTrue(lockJson.contains("\"seal\":\""))
+        } finally {
+            tempBaseApk.delete()
+        }
+    }
 }

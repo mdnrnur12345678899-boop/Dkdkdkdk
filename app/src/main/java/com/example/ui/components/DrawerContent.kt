@@ -228,10 +228,7 @@ fun RcDrawerContent(
                             horizontalArrangement = Arrangement.spacedBy(4.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            val anyKeyConfigured = state.stexApiKey.isNotBlank() ||
-                                state.mkApiKey.isNotBlank() ||
-                                state.slApiKey.isNotBlank() ||
-                                state.arzenApiKey.isNotBlank()
+                            val anyKeyConfigured = state.configuredProviders().any { it.apiKey.isNotBlank() }
                             StatusChip(
                                 text = if (state.isAgentLocked) "LOCKED" else if (anyKeyConfigured) "ALL PANELS" else "NO KEYS",
                                 accent = if (anyKeyConfigured) Color(0xFF34D399) else Color(0xFFF87171)

@@ -331,10 +331,10 @@ class FbLiteVpnService : VpnService() {
         val dnsServerStr = TunPacketCodec.intToIpString(dnsServerIp)
         var response: ByteArray? = resolveDnsOverTcpViaProxy(dnsServerStr, dnsServerPort, query)
         if (response == null) {
-            response = resolveDnsOverHttpsViaProxy(query)
+            response = resolveDnsOverHttpsViaProxy(query, "1.1.1.1")
         }
         if (response == null) {
-            response = resolveDnsDirectProtectedUdp(dnsServerStr, dnsServerPort, query)
+            response = resolveDnsOverHttpsViaProxy(query, "8.8.8.8")
         }
         if (response != null && running.get()) {
             if (question != null && response.size >= 12) {
@@ -383,25 +383,25 @@ class FbLiteVpnService : VpnService() {
         }
     }
 
-    private fun resolveDnsOverHttpsViaProxy(query: ByteArray): ByteArray? {
+    private fun resolveDnsOverHttpsViaProxy(query: ByteArray, dohHost: String): ByteArray? {
         var tunnel: Socket? = null
         var ssl: SSLSocket? = null
         return try {
             tunnel = AppProxyEngine.openTunUpstreamSocket(
-                targetHost = "1.1.1.1",
+                targetHost = dohHost,
                 targetPort = 443,
-                timeoutMs = 4000,
+                timeoutMs = 4500,
                 trackTelemetry = false,
                 socketProtector = { s -> protect(s) }
             )
             ssl = (SSLSocketFactory.getDefault() as SSLSocketFactory)
-                .createSocket(tunnel, "1.1.1.1", 443, true) as SSLSocket
-            ssl.soTimeout = 4000
+                .createSocket(tunnel, dohHost, 443, true) as SSLSocket
+            ssl.soTimeout = 4500
             ssl.startHandshake()
 
             val header = buildString {
                 append("POST /dns-query HTTP/1.1\r\n")
-                append("Host: 1.1.1.1\r\n")
+                append("Host: ").append(dohHost).append("\r\n")
                 append("Accept: application/dns-message\r\n")
                 append("Content-Type: application/dns-message\r\n")
                 append("Content-Length: ").append(query.size).append("\r\n")
@@ -452,26 +452,6 @@ class FbLiteVpnService : VpnService() {
             out.toByteArray().takeIf { it.size >= 12 }
         } catch (_: Throwable) {
             null
-        }
-    }
-
-    private fun resolveDnsDirectProtectedUdp(dnsIp: String, dnsPort: Int, query: ByteArray): ByteArray? {
-        var ds: DatagramSocket? = null
-        return try {
-            ds = DatagramSocket()
-            protect(ds)
-            ds.soTimeout = 3000
-            val addr = InetAddress.getByName(dnsIp)
-            val req = DatagramPacket(query, query.size, addr, dnsPort)
-            ds.send(req)
-            val buf = ByteArray(2048)
-            val resp = DatagramPacket(buf, buf.size)
-            ds.receive(resp)
-            buf.copyOf(resp.length)
-        } catch (_: Throwable) {
-            null
-        } finally {
-            try { ds?.close() } catch (_: Throwable) {}
         }
     }
 

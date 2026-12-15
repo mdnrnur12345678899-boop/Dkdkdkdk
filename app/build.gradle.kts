@@ -16,8 +16,8 @@ android {
         applicationId = "com.rc.tools.rctools"
         minSdk = 24
         targetSdk = 36
-        versionCode = 1
-        versionName = "1.0"
+        versionCode = 2
+        versionName = "2.0"
         buildConfigField("String", "BUILD_CERT_SEAL", "\"22e2f9badaa32baac8afacc5d20e93b503b4d5c51deb0372f6883ee123d5f46f\"")
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"

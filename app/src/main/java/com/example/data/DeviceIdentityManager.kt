@@ -213,4 +213,30 @@ object DeviceIdentityManager {
             })();
         """.trimIndent()
     }
+
+    fun buildWebRtcBlockScript(): String = """
+        (function() {
+            try {
+                if (window.__rcWebRtcBlocked) return;
+                window.__rcWebRtcBlocked = true;
+                var BlockedPeer = function() {
+                    throw new DOMException('WebRTC disabled', 'NotAllowedError');
+                };
+                ['RTCPeerConnection', 'webkitRTCPeerConnection', 'mozRTCPeerConnection'].forEach(function(k) {
+                    try {
+                        Object.defineProperty(window, k, {
+                            get: function() { return BlockedPeer; },
+                            set: function() {},
+                            configurable: false
+                        });
+                    } catch (e) {}
+                });
+                if (navigator.mediaDevices && navigator.mediaDevices.getUserMedia) {
+                    navigator.mediaDevices.getUserMedia = function() {
+                        return Promise.reject(new DOMException('Permission denied', 'NotAllowedError'));
+                    };
+                }
+            } catch (e) {}
+        })();
+    """.trimIndent()
 }

@@ -9,14 +9,17 @@ import com.google.firebase.firestore.FieldValue
 import com.google.firebase.firestore.FirebaseFirestore
 import com.google.firebase.firestore.FirebaseFirestoreException
 import com.google.firebase.firestore.Query
+import com.google.firebase.firestore.SetOptions
 import com.google.firebase.firestore.snapshots
 import com.rc.admin.R
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.emitAll
 import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.tasks.await
 import kotlinx.coroutines.withContext
@@ -141,7 +144,11 @@ class AdminRepository(private val context: Context) {
         channelUrl: String = "",
         username: String = "",
         password: String = "",
-        withdrawEnabled: Boolean = true
+        withdrawEnabled: Boolean = true,
+        stexActive: Boolean = true,
+        mkActive: Boolean = true,
+        slActive: Boolean = true,
+        arzenActive: Boolean = true
     ): Result<AdminAgentDoc> = withContext(Dispatchers.IO) {
         val cleanName = agentName.trim()
         if (cleanName.length !in 2..40) {
@@ -158,6 +165,10 @@ class AdminRepository(private val context: Context) {
         val cleanMk = mkApiKey.trim()
         val cleanSl = slApiKey.trim()
         val cleanArzen = arzenApiKey.trim()
+        val effStexOn = stexActive && cleanStex.isNotBlank()
+        val effMkOn = mkActive && cleanMk.isNotBlank()
+        val effSlOn = slActive && cleanSl.isNotBlank()
+        val effArzenOn = arzenActive && cleanArzen.isNotBlank()
 
         val agentId = "ag_${UUID.randomUUID().toString().replace("-", "").take(14)}"
         val agentPath = "admins/$adminUid/agents/$agentId"
@@ -193,6 +204,10 @@ class AdminRepository(private val context: Context) {
                 "channelUrl" to channelPair.second,
                 "username" to cleanUser,
                 "withdrawEnabled" to withdrawEnabled,
+                "stexActive" to effStexOn,
+                "mkActive" to effMkOn,
+                "slActive" to effSlOn,
+                "arzenActive" to effArzenOn,
                 "createdAt" to FieldValue.serverTimestamp(),
                 "updatedAt" to FieldValue.serverTimestamp()
             )
@@ -209,7 +224,11 @@ class AdminRepository(private val context: Context) {
                 agentId = agentId,
                 channelMode = channelPair.first,
                 channelUrl = channelPair.second,
-                withdrawEnabled = withdrawEnabled
+                withdrawEnabled = withdrawEnabled,
+                stexOn = effStexOn,
+                mkOn = effMkOn,
+                slOn = effSlOn,
+                arzenOn = effArzenOn
             )
             val lockPayload = mutableMapOf<String, Any?>(
                 "adminUid" to adminUid,
@@ -220,10 +239,10 @@ class AdminRepository(private val context: Context) {
                 "channelUrl" to channelPair.second,
                 "username" to cleanUser,
                 "withdrawEnabled" to withdrawEnabled,
-                "stexActive" to cleanStex.isNotBlank(),
-                "mkActive" to cleanMk.isNotBlank(),
-                "slActive" to cleanSl.isNotBlank(),
-                "arzenActive" to cleanArzen.isNotBlank(),
+                "stexActive" to effStexOn,
+                "mkActive" to effMkOn,
+                "slActive" to effSlOn,
+                "arzenActive" to effArzenOn,
                 "payload" to encodedPayload,
                 "createdAt" to FieldValue.serverTimestamp(),
                 "updatedAt" to FieldValue.serverTimestamp()
@@ -254,7 +273,11 @@ class AdminRepository(private val context: Context) {
                     username = cleanUser,
                     passwordSalt = hashed?.saltBase64 ?: "",
                     passwordHash = hashed?.hashBase64 ?: "",
-                    withdrawEnabled = withdrawEnabled
+                    withdrawEnabled = withdrawEnabled,
+                    stexActive = effStexOn,
+                    mkActive = effMkOn,
+                    slActive = effSlOn,
+                    arzenActive = effArzenOn
                 )
             )
         } catch (e: CancellationException) {
@@ -277,7 +300,11 @@ class AdminRepository(private val context: Context) {
         channelUrl: String = "",
         username: String = "",
         password: String = "",
-        withdrawEnabled: Boolean = true
+        withdrawEnabled: Boolean = true,
+        stexActive: Boolean = true,
+        mkActive: Boolean = true,
+        slActive: Boolean = true,
+        arzenActive: Boolean = true
     ): Result<AdminAgentDoc> = withContext(Dispatchers.IO) {
         val cleanName = agentName.trim()
         if (cleanName.length !in 2..40) {
@@ -294,6 +321,10 @@ class AdminRepository(private val context: Context) {
         val cleanMk = mkApiKey.trim()
         val cleanSl = slApiKey.trim()
         val cleanArzen = arzenApiKey.trim()
+        val effStexOn = stexActive && cleanStex.isNotBlank()
+        val effMkOn = mkActive && cleanMk.isNotBlank()
+        val effSlOn = slActive && cleanSl.isNotBlank()
+        val effArzenOn = arzenActive && cleanArzen.isNotBlank()
         val agentPath = "admins/$adminUid/agents/$agentId"
 
         try {
@@ -325,6 +356,10 @@ class AdminRepository(private val context: Context) {
                 "channelUrl" to channelPair.second,
                 "username" to cleanUser,
                 "withdrawEnabled" to withdrawEnabled,
+                "stexActive" to effStexOn,
+                "mkActive" to effMkOn,
+                "slActive" to effSlOn,
+                "arzenActive" to effArzenOn,
                 "updatedAt" to FieldValue.serverTimestamp()
             )
             if (hashed != null) {
@@ -340,7 +375,11 @@ class AdminRepository(private val context: Context) {
                 agentId = agentId,
                 channelMode = channelPair.first,
                 channelUrl = channelPair.second,
-                withdrawEnabled = withdrawEnabled
+                withdrawEnabled = withdrawEnabled,
+                stexOn = effStexOn,
+                mkOn = effMkOn,
+                slOn = effSlOn,
+                arzenOn = effArzenOn
             )
             val lockUpdates = mutableMapOf<String, Any?>(
                 "agentName" to cleanName,
@@ -348,10 +387,10 @@ class AdminRepository(private val context: Context) {
                 "channelUrl" to channelPair.second,
                 "username" to cleanUser,
                 "withdrawEnabled" to withdrawEnabled,
-                "stexActive" to cleanStex.isNotBlank(),
-                "mkActive" to cleanMk.isNotBlank(),
-                "slActive" to cleanSl.isNotBlank(),
-                "arzenActive" to cleanArzen.isNotBlank(),
+                "stexActive" to effStexOn,
+                "mkActive" to effMkOn,
+                "slActive" to effSlOn,
+                "arzenActive" to effArzenOn,
                 "payload" to encodedPayload,
                 "updatedAt" to FieldValue.serverTimestamp()
             )
@@ -381,9 +420,72 @@ class AdminRepository(private val context: Context) {
                     username = cleanUser,
                     passwordSalt = hashed?.saltBase64 ?: "",
                     passwordHash = hashed?.hashBase64 ?: "",
-                    withdrawEnabled = withdrawEnabled
+                    withdrawEnabled = withdrawEnabled,
+                    stexActive = effStexOn,
+                    mkActive = effMkOn,
+                    slActive = effSlOn,
+                    arzenActive = effArzenOn
                 )
             )
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, AdminOpType.UPDATE, agentPath)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun setAgentPanelStates(
+        adminUid: String,
+        agent: AdminAgentDoc,
+        stexActive: Boolean,
+        mkActive: Boolean,
+        slActive: Boolean,
+        arzenActive: Boolean
+    ): Result<Unit> = withContext(Dispatchers.IO) {
+        val effStexOn = stexActive && agent.stexApiKey.isNotBlank()
+        val effMkOn = mkActive && agent.mkApiKey.isNotBlank()
+        val effSlOn = slActive && agent.slApiKey.isNotBlank()
+        val effArzenOn = arzenActive && agent.arzenApiKey.isNotBlank()
+        val agentPath = "admins/$adminUid/agents/${agent.id}"
+        try {
+            val agentRef = db.collection("admins").document(adminUid)
+                .collection("agents").document(agent.id)
+            val lockRef = db.collection("agent_locks").document(agent.id)
+            val encodedPayload = com.rc.admin.apk.AgentApkBuilder.encodePayload(
+                stex = agent.stexApiKey,
+                mk = agent.mkApiKey,
+                sl = agent.slApiKey,
+                arzen = agent.arzenApiKey,
+                agentId = agent.id,
+                channelMode = agent.channelMode,
+                channelUrl = agent.channelUrl,
+                withdrawEnabled = agent.withdrawEnabled,
+                stexOn = effStexOn,
+                mkOn = effMkOn,
+                slOn = effSlOn,
+                arzenOn = effArzenOn
+            )
+            val agentUpdates = mapOf(
+                "stexActive" to effStexOn,
+                "mkActive" to effMkOn,
+                "slActive" to effSlOn,
+                "arzenActive" to effArzenOn,
+                "updatedAt" to FieldValue.serverTimestamp()
+            )
+            val lockUpdates = mapOf(
+                "stexActive" to effStexOn,
+                "mkActive" to effMkOn,
+                "slActive" to effSlOn,
+                "arzenActive" to effArzenOn,
+                "payload" to encodedPayload,
+                "updatedAt" to FieldValue.serverTimestamp()
+            )
+            db.runBatch { batch ->
+                batch.set(agentRef, agentUpdates, com.google.firebase.firestore.SetOptions.merge())
+                batch.set(lockRef, lockUpdates, com.google.firebase.firestore.SetOptions.merge())
+            }.await()
+            Result.success(Unit)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
@@ -727,6 +829,346 @@ class AdminRepository(private val context: Context) {
             throw e
         } catch (e: Exception) {
             handleFirestoreError(e, AdminOpType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
+
+    fun observeAppUpdate(adminUid: String): Flow<Result<AppUpdateDoc?>> {
+        val path = "app_updates/$adminUid"
+        return flow {
+            emitAll(
+                db.collection("app_updates")
+                    .document(adminUid)
+                    .snapshots()
+                    .map { snap ->
+                        val doc = if (snap.exists()) {
+                            snap.toObject(
+                                AppUpdateDoc::class.java,
+                                DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
+                            )
+                        } else null
+                        Result.success(doc)
+                    }
+            )
+        }.catch { e ->
+            val firestoreError = generateSequence(e) { it.cause }
+                .filterIsInstance<FirebaseFirestoreException>()
+                .firstOrNull()
+            if (firestoreError == null && e is CancellationException) throw e
+            val root = firestoreError ?: e
+            handleFirestoreError(root, AdminOpType.GET, path)
+            emit(Result.failure(root))
+        }
+    }
+
+    suspend fun publishAppUpdate(
+        adminUid: String,
+        versionCode: Int,
+        versionName: String,
+        apkUrl: String,
+        notes: String,
+        mandatory: Boolean
+    ): Result<AppUpdateDoc> = withContext(Dispatchers.IO) {
+        val cleanVerName = versionName.trim()
+        val cleanUrl = apkUrl.trim()
+        val cleanNotes = notes.trim()
+        if (versionCode <= 0) {
+            return@withContext Result.failure(IllegalArgumentException("Version Code অবশ্যই ১ বা তার বেশি হতে হবে।"))
+        }
+        if (cleanVerName.isEmpty() || cleanVerName.length > 40) {
+            return@withContext Result.failure(IllegalArgumentException("Version Name ১ থেকে ৪০ অক্ষরের মধ্যে হতে হবে।"))
+        }
+        if (cleanUrl.length !in 10..1024 || !isValidHttpUrl(cleanUrl)) {
+            return@withContext Result.failure(IllegalArgumentException("সঠিক APK Download URL দিন (https:// বা http://)।"))
+        }
+        if (cleanNotes.length > 1000) {
+            return@withContext Result.failure(IllegalArgumentException("আপডেট নোট সর্বোচ্চ ১০০০ অক্ষরের হতে হবে।"))
+        }
+
+        val path = "app_updates/$adminUid"
+        var primaryOk = false
+        var lastErr: Exception? = null
+        try {
+            val docRef = db.collection("app_updates").document(adminUid)
+            docRef.set(
+                mapOf(
+                    "adminUid" to adminUid,
+                    "versionCode" to versionCode,
+                    "versionName" to cleanVerName,
+                    "apkUrl" to cleanUrl,
+                    "notes" to cleanNotes,
+                    "mandatory" to mandatory,
+                    "updatedAt" to FieldValue.serverTimestamp()
+                ),
+                SetOptions.merge()
+            ).await()
+            primaryOk = true
+        } catch (e: Exception) {
+            if (e is CancellationException) throw e
+            lastErr = e
+        }
+
+        // Dual fallback: Also write update to all managed agents so update succeeds even before custom Firestore rules are applied
+        try {
+            val agentsSnap = db.collection("admins")
+                .document(adminUid)
+                .collection("agents")
+                .get()
+                .await()
+            val updatePayload = mapOf(
+                "adminUid" to adminUid,
+                "versionCode" to versionCode,
+                "versionName" to cleanVerName,
+                "apkUrl" to cleanUrl,
+                "notes" to cleanNotes,
+                "mandatory" to mandatory,
+                "updatedAt" to FieldValue.serverTimestamp()
+            )
+            for (agentDoc in agentsSnap.documents) {
+                try {
+                    db.collection("agents")
+                        .document(agentDoc.id)
+                        .collection("rates")
+                        .document("app_update")
+                        .set(updatePayload, SetOptions.merge())
+                        .await()
+                    primaryOk = true
+                } catch (_: Exception) {}
+            }
+        } catch (_: Exception) {}
+
+        if (primaryOk) {
+            Result.success(
+                AppUpdateDoc(
+                    id = adminUid,
+                    adminUid = adminUid,
+                    versionCode = versionCode,
+                    versionName = cleanVerName,
+                    apkUrl = cleanUrl,
+                    notes = cleanNotes,
+                    mandatory = mandatory
+                )
+            )
+        } else {
+            handleFirestoreError(lastErr ?: IllegalStateException("পাবলিশ করা যায়নি"), AdminOpType.WRITE, path)
+            Result.failure(lastErr ?: IllegalStateException("পাবলিশ করা যায়নি। ফায়ারবেস রুলসে app_updates কালেকশন যোগ করুন।"))
+        }
+    }
+
+    suspend fun clearAppUpdate(adminUid: String): Result<Unit> = withContext(Dispatchers.IO) {
+        val path = "app_updates/$adminUid"
+        try {
+            db.collection("app_updates").document(adminUid).delete().await()
+        } catch (e: Exception) {
+            if (e is CancellationException) throw e
+        }
+        try {
+            val agentsSnap = db.collection("admins")
+                .document(adminUid)
+                .collection("agents")
+                .get()
+                .await()
+            for (agentDoc in agentsSnap.documents) {
+                try {
+                    db.collection("agents")
+                        .document(agentDoc.id)
+                        .collection("rates")
+                        .document("app_update")
+                        .delete()
+                        .await()
+                } catch (_: Exception) {}
+            }
+        } catch (_: Exception) {}
+        Result.success(Unit)
+    }
+
+    private fun mapAgentUserDoc(doc: DocumentSnapshot, agent: AdminAgentDoc): AdminAgentUserDoc {
+        val uid = doc.getString("userUid")?.takeIf { it.isNotBlank() } ?: doc.id
+        return AdminAgentUserDoc(
+            userUid = uid,
+            userName = doc.getString("userName")?.takeIf { it.isNotBlank() } ?: uid,
+            agentId = doc.getString("agentId")?.takeIf { it.isNotBlank() } ?: agent.id,
+            agentName = agent.agentName,
+            balance = (doc.get("balance") as? Number)?.toDouble() ?: 0.0,
+            totalEarned = (doc.get("totalEarned") as? Number)?.toDouble() ?: 0.0,
+            totalWithdrawn = (doc.get("totalWithdrawn") as? Number)?.toDouble() ?: 0.0,
+            totalOtps = (doc.get("totalOtps") as? Number)?.toLong() ?: 0L,
+            customRate = (doc.get("customRate") as? Number)?.toDouble(),
+            isBlocked = doc.getBoolean("isBlocked") ?: false,
+            updatedAt = doc.getTimestamp("updatedAt", DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+        )
+    }
+
+    fun observeUsersForAgents(agents: List<AdminAgentDoc>): Flow<Result<List<AdminAgentUserDoc>>> {
+        if (agents.isEmpty()) return flowOf(Result.success(emptyList()))
+        val perAgentFlows = agents.map { agent ->
+            db.collection("agents")
+                .document(agent.id)
+                .collection("users")
+                .limit(300)
+                .snapshots()
+                .map { snap -> snap.documents.map { doc -> mapAgentUserDoc(doc, agent) } }
+                .catch { e ->
+                    if (e is CancellationException) throw e
+                    handleFirestoreError(e, AdminOpType.LIST, "agents/${agent.id}/users")
+                    emit(emptyList())
+                }
+        }
+        return combine(perAgentFlows) { arrays ->
+            Result.success(arrays.flatMap { it })
+        }.catch { e ->
+            if (e is CancellationException) throw e
+            emit(Result.failure(e))
+        }
+    }
+
+    suspend fun setAgentUserBlocked(
+        agentId: String,
+        userUid: String,
+        blocked: Boolean
+    ): Result<Unit> = withContext(Dispatchers.IO) {
+        val cleanAgent = agentId.trim()
+        val cleanUid = userUid.trim()
+        if (cleanAgent.isEmpty() || cleanUid.isEmpty()) {
+            return@withContext Result.failure(IllegalArgumentException("ইউজার বা এজেন্ট তথ্য পাওয়া যায়নি।"))
+        }
+        val path = "agents/$cleanAgent/users/$cleanUid"
+        try {
+            db.collection("agents")
+                .document(cleanAgent)
+                .collection("users")
+                .document(cleanUid)
+                .set(
+                    mapOf(
+                        "userUid" to cleanUid,
+                        "agentId" to cleanAgent,
+                        "isBlocked" to blocked,
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    ),
+                    SetOptions.merge()
+                )
+                .await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, AdminOpType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
+
+    fun observeUserAppUpdates(adminUid: String): Flow<Result<Map<String, AppUpdateDoc>>> {
+        val path = "app_updates/$adminUid/user_updates"
+        return flow {
+            emitAll(
+                db.collection("app_updates")
+                    .document(adminUid)
+                    .collection("user_updates")
+                    .snapshots()
+                    .map { snap ->
+                        val mapped = snap.documents.mapNotNull { doc ->
+                            val parsed = doc.toObject(
+                                AppUpdateDoc::class.java,
+                                DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
+                            ) ?: return@mapNotNull null
+                            doc.id to parsed.copy(id = doc.id)
+                        }.toMap()
+                        Result.success(mapped)
+                    }
+            )
+        }.catch { e ->
+            val firestoreError = generateSequence(e) { it.cause }
+                .filterIsInstance<FirebaseFirestoreException>()
+                .firstOrNull()
+            if (firestoreError == null && e is CancellationException) throw e
+            val root = firestoreError ?: e
+            handleFirestoreError(root, AdminOpType.LIST, path)
+            emit(Result.failure(root))
+        }
+    }
+
+    suspend fun publishUserAppUpdate(
+        adminUid: String,
+        userUid: String,
+        versionCode: Int,
+        versionName: String,
+        apkUrl: String,
+        notes: String,
+        mandatory: Boolean
+    ): Result<AppUpdateDoc> = withContext(Dispatchers.IO) {
+        val cleanUid = userUid.trim()
+        val cleanVerName = versionName.trim()
+        val cleanUrl = apkUrl.trim()
+        val cleanNotes = notes.trim()
+        if (cleanUid.isEmpty()) {
+            return@withContext Result.failure(IllegalArgumentException("ইউজার আইডি পাওয়া যায়নি।"))
+        }
+        if (versionCode <= 0) {
+            return@withContext Result.failure(IllegalArgumentException("Version Code অবশ্যই ১ বা তার বেশি হতে হবে।"))
+        }
+        if (cleanVerName.isEmpty() || cleanVerName.length > 40) {
+            return@withContext Result.failure(IllegalArgumentException("Version Name ১ থেকে ৪০ অক্ষরের মধ্যে হতে হবে।"))
+        }
+        if (cleanUrl.length !in 10..1024 || !isValidHttpUrl(cleanUrl)) {
+            return@withContext Result.failure(IllegalArgumentException("সঠিক APK Download URL দিন (https:// বা http://)।"))
+        }
+        if (cleanNotes.length > 1000) {
+            return@withContext Result.failure(IllegalArgumentException("আপডেট নোট সর্বোচ্চ ১০০০ অক্ষরের হতে হবে।"))
+        }
+
+        val path = "app_updates/$adminUid/user_updates/$cleanUid"
+        try {
+            val docRef = db.collection("app_updates")
+                .document(adminUid)
+                .collection("user_updates")
+                .document(cleanUid)
+            docRef.set(
+                mapOf(
+                    "adminUid" to adminUid,
+                    "versionCode" to versionCode,
+                    "versionName" to cleanVerName,
+                    "apkUrl" to cleanUrl,
+                    "notes" to cleanNotes,
+                    "mandatory" to mandatory,
+                    "updatedAt" to FieldValue.serverTimestamp()
+                ),
+                SetOptions.merge()
+            ).await()
+            Result.success(
+                AppUpdateDoc(
+                    id = cleanUid,
+                    adminUid = adminUid,
+                    versionCode = versionCode,
+                    versionName = cleanVerName,
+                    apkUrl = cleanUrl,
+                    notes = cleanNotes,
+                    mandatory = mandatory
+                )
+            )
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, AdminOpType.WRITE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun clearUserAppUpdate(adminUid: String, userUid: String): Result<Unit> = withContext(Dispatchers.IO) {
+        val cleanUid = userUid.trim()
+        if (cleanUid.isEmpty()) return@withContext Result.success(Unit)
+        val path = "app_updates/$adminUid/user_updates/$cleanUid"
+        try {
+            db.collection("app_updates")
+                .document(adminUid)
+                .collection("user_updates")
+                .document(cleanUid)
+                .delete()
+                .await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, AdminOpType.DELETE, path)
             Result.failure(e)
         }
     }

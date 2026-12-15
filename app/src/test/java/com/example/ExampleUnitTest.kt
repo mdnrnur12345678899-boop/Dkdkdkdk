@@ -386,5 +386,53 @@ class ExampleUnitTest {
         assertTrue(sealA != sealC)
         assertTrue(sealA != sealD)
     }
+
+    @Test
+    fun obfuscatedVaultK_decodesPanelToggleUpdateAndNoticeFallbackKeys() {
+        assertEquals("app_updates", com.example.data.K.colAppUpdates)
+        assertEquals("versionCode", com.example.data.K.fldVersionCode)
+        assertEquals("versionName", com.example.data.K.fldVersionName)
+        assertEquals("apkUrl", com.example.data.K.fldApkUrl)
+        assertEquals("notes", com.example.data.K.fldNotes)
+        assertEquals("mandatory", com.example.data.K.fldMandatory)
+        assertEquals("stexActive", com.example.data.K.fldStexActive)
+        assertEquals("mkActive", com.example.data.K.fldMkActive)
+        assertEquals("slActive", com.example.data.K.fldSlActive)
+        assertEquals("arzenActive", com.example.data.K.fldArzenActive)
+        assertEquals("stexOn", com.example.data.K.payloadKeyStexOn)
+        assertEquals("mkOn", com.example.data.K.payloadKeyMkOn)
+        assertEquals("slOn", com.example.data.K.payloadKeySlOn)
+        assertEquals("arzenOn", com.example.data.K.payloadKeyArzenOn)
+        assertEquals("__UNIVERSAL__", com.example.data.K.universalAgentId)
+        assertEquals("rc_locked_agent_id", com.example.data.K.cachedLockedAgentId)
+        assertEquals("rc_locked_admin_uid", com.example.data.K.cachedLockedAdminUid)
+        assertEquals("rc_locked_agent_name", com.example.data.K.cachedLockedAgentName)
+        assertEquals("rc_locked_cert_sha", com.example.data.K.cachedLockedCertSha)
+        assertEquals("agent_notices", com.example.data.K.docAgentNoticesFallback)
+        assertEquals("items", com.example.data.K.fldNoticeItems)
+        assertEquals("id", com.example.data.K.fldNoticeId)
+    }
+
+    @Test
+    fun agentLockConfig_hidesDisabledPanelKeyWithoutDeletingKey() {
+        val cfg = com.example.data.AgentLockConfig(
+            isLocked = true,
+            agentId = "ag_panel_test",
+            stexApiKey = "k_stex",
+            mkApiKey = "k_mk",
+            slApiKey = "k_sl",
+            arzenApiKey = "k_arzen",
+            stexActive = true,
+            mkActive = false,
+            slActive = false,
+            arzenActive = true
+        )
+        assertEquals("k_stex", cfg.activeKey(com.example.data.NumberApiProvider.STEX))
+        assertEquals("", cfg.activeKey(com.example.data.NumberApiProvider.MK_NETWORK))
+        assertEquals("k_mk", cfg.rawKey(com.example.data.NumberApiProvider.MK_NETWORK))
+        assertEquals("", cfg.activeKey(com.example.data.NumberApiProvider.SL_VIRTUAL))
+        assertEquals("k_arzen", cfg.activeKey(com.example.data.NumberApiProvider.ARZEN_SMS))
+    }
 }
+
 

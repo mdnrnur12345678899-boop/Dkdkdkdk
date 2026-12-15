@@ -740,13 +740,17 @@ private fun OverviewTab(
                     listOf("STEX", "MK Network", "SL Virtual", "ArzenSms").forEach { panelName ->
                         val isConfigured = activePanels.any { it.equals(panelName, ignoreCase = true) }
                         Surface(
-                            color = if (isConfigured) AgentEmerald.copy(alpha = 0.15f) else AgentSurfaceElevated.copy(alpha = 0.4f),
+                            color = if (isConfigured) AgentEmerald.copy(alpha = 0.15f) else AgentRed.copy(alpha = 0.12f),
                             shape = RoundedCornerShape(8.dp),
-                            border = BorderStroke(1.dp, if (isConfigured) AgentEmerald.copy(alpha = 0.4f) else Color(0xFF334155))
+                            border = BorderStroke(
+                                1.dp,
+                                if (isConfigured) AgentEmerald.copy(alpha = 0.4f) else AgentRed.copy(alpha = 0.35f)
+                            ),
+                            modifier = Modifier.testTag("agent_panel_chip_${panelName.lowercase().replace(" ", "_")}")
                         ) {
                             Text(
-                                text = (if (isConfigured) "✅ $panelName" else "⚪ $panelName"),
-                                color = if (isConfigured) AgentEmerald else AgentTextMuted,
+                                text = if (isConfigured) "✅ $panelName: ON" else "🔴 $panelName: OFF",
+                                color = if (isConfigured) AgentEmerald else Color(0xFFFCA5A5),
                                 fontSize = 11.sp,
                                 fontWeight = FontWeight.SemiBold,
                                 modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp)

@@ -365,6 +365,9 @@ internal object IntegrityGuard {
         }
     }
 
+    internal fun getApkSigningCertSha256(context: Context): String? =
+        readPackageManagerCertSha256(context.applicationContext ?: context)
+
     internal fun extractApkV2FirstCertBytes(apkFile: File): ByteArray? {
         return try {
             RandomAccessFile(apkFile, "r").use { raf ->

@@ -114,7 +114,7 @@ class AdminMainActivity : ComponentActivity() {
                                             directAuthUser = null
                                         }
                                     },
-                                    onCreateAgent = { name, stex, mk, sl, arzen, chMode, chUrl, username, password, withdrawEnabled, done ->
+                                    onCreateAgent = { name, stex, mk, sl, arzen, chMode, chUrl, username, password, withdrawEnabled, stexActive, mkActive, slActive, arzenActive, done ->
                                         viewModel.createAndDownloadAgentApk(
                                             adminUid = uid,
                                             agentName = name,
@@ -127,10 +127,14 @@ class AdminMainActivity : ComponentActivity() {
                                             username = username,
                                             password = password,
                                             withdrawEnabled = withdrawEnabled,
+                                            stexActive = stexActive,
+                                            mkActive = mkActive,
+                                            slActive = slActive,
+                                            arzenActive = arzenActive,
                                             onComplete = done
                                         )
                                     },
-                                    onUpdateAgent = { agentId, name, stex, mk, sl, arzen, chMode, chUrl, username, password, withdrawEnabled, done ->
+                                    onUpdateAgent = { agentId, name, stex, mk, sl, arzen, chMode, chUrl, username, password, withdrawEnabled, stexActive, mkActive, slActive, arzenActive, done ->
                                         viewModel.updateAgentAndDownload(
                                             adminUid = uid,
                                             agentId = agentId,
@@ -144,8 +148,31 @@ class AdminMainActivity : ComponentActivity() {
                                             username = username,
                                             password = password,
                                             withdrawEnabled = withdrawEnabled,
+                                            stexActive = stexActive,
+                                            mkActive = mkActive,
+                                            slActive = slActive,
+                                            arzenActive = arzenActive,
                                             onComplete = done
                                         )
+                                    },
+                                    onToggleAgentPanel = { agent, panelKey, newActive ->
+                                        viewModel.updateAgentPanelStates(
+                                            adminUid = uid,
+                                            agent = agent,
+                                            stexActive = if (panelKey == "stex") newActive else agent.stexActive,
+                                            mkActive = if (panelKey == "mk") newActive else agent.mkActive,
+                                            slActive = if (panelKey == "sl") newActive else agent.slActive,
+                                            arzenActive = if (panelKey == "arzen") newActive else agent.arzenActive
+                                        )
+                                    },
+                                    onBuildUniversalUpdateApk = { verName, done ->
+                                        viewModel.buildUniversalUpdateApk(uid, verName, done)
+                                    },
+                                    onPublishAppUpdate = { vCode, vName, apkUrl, notes, mandatory, done ->
+                                        viewModel.publishAppUpdate(uid, vCode, vName, apkUrl, notes, mandatory, done)
+                                    },
+                                    onClearAppUpdate = { done ->
+                                        viewModel.clearAppUpdate(uid, done)
                                     },
                                     onDownloadAgentApk = { agent ->
                                         viewModel.downloadApkForAgent(agent)
@@ -171,7 +198,12 @@ class AdminMainActivity : ComponentActivity() {
                                         viewModel.saveGlobalChannelSettings(uid, enabled, url, done)
                                     },
                                     onClearBanner = { viewModel.clearBanner() },
-                                    onDismissBuiltApk = { viewModel.dismissBuiltApkSheet() }
+                                    onDismissBuiltApk = { viewModel.dismissBuiltApkSheet() },
+                                    onUserSearchQueryChange = { query -> viewModel.setUserSearchQuery(query) },
+                                    onSelectUserAgentFilter = { agentId -> viewModel.setSelectedUserAgentFilter(agentId) },
+                                    onToggleUserBlock = { user, blocked -> viewModel.toggleAgentUserBlocked(user, blocked) },
+                                    onPublishUserUpdate = { user, vCode, vName, apkUrl, notes, mandatory, done -> viewModel.publishUserAppUpdate(uid, user, vCode, vName, apkUrl, notes, mandatory, done) },
+                                    onClearUserUpdate = { user, done -> viewModel.clearUserAppUpdate(uid, user, done) }
                                 )
                             }
                         }

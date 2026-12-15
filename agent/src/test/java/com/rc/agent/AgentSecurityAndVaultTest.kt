@@ -92,6 +92,9 @@ class AgentSecurityAndVaultTest {
         assertEquals("RC AJENT", V.expectedAppLabel)
         assertEquals("APK Sig Block 42", V.apkSigMagic)
         assertEquals("assets/ag_seal.bin", V.selfSealEntry)
+        assertEquals("agent_notices", V.docAgentNoticesFallback)
+        assertEquals("items", V.fldNoticeItems)
+        assertEquals("id", V.fldNoticeId)
     }
 
     @Test

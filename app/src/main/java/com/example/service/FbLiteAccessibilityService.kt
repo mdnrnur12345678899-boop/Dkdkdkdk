@@ -80,7 +80,7 @@ class FbLiteAccessibilityService : AccessibilityService() {
             if (_isAutomationRunning.value) {
                 evaluateCurrentScreen()
                 if (_isAutomationRunning.value) {
-                    handler.postDelayed(this, 240L)
+                    handler.postDelayed(this, 420L)
                 }
             }
         }
@@ -121,7 +121,7 @@ class FbLiteAccessibilityService : AccessibilityService() {
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
         if (!_isAutomationRunning.value) return
         handler.removeCallbacks(debouncedEvalRunnable)
-        handler.postDelayed(debouncedEvalRunnable, 80L)
+        handler.postDelayed(debouncedEvalRunnable, 160L)
     }
 
     private val debouncedEvalRunnable = Runnable {
@@ -240,7 +240,7 @@ class FbLiteAccessibilityService : AccessibilityService() {
 
     private fun startPulseLoop() {
         handler.removeCallbacks(pulseRunnable)
-        handler.postDelayed(pulseRunnable, 180L)
+        handler.postDelayed(pulseRunnable, 280L)
     }
 
     private fun startOtpCollector() {
@@ -432,6 +432,10 @@ class FbLiteAccessibilityService : AccessibilityService() {
         val nonPasswordEdits = editFields.filter { !isPasswordInput(it) }
         val passwordEdits = editFields.filter { isPasswordInput(it) }
         val now = System.currentTimeMillis()
+        if (editFields.isEmpty() && isTargetLoadingScreen(nodes, allLowerText)) {
+            hidePhoneShieldIfActive()
+            return
+        }
         val sp = getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE)
         val liveGender = (sp.getString(KEY_AUTO_CREATE_GENDER, sessionGender) ?: sessionGender).lowercase()
         sessionGender = if (liveGender == "female") "female" else "male"
@@ -462,7 +466,7 @@ class FbLiteAccessibilityService : AccessibilityService() {
         if (containsAny(allLowerText, CREATE_ACCOUNT_TEXTS)) {
             hidePhoneShieldIfActive()
             val createBtn = findMatchingButton(nodes, CREATE_ACCOUNT_TEXTS)
-            if (createBtn != null && canTriggerStage("create_account", 800L, now)) {
+            if (createBtn != null && canTriggerStage("create_account", 1250L, now)) {
                 markStage("create_account", now)
                 performSmartClick(createBtn)
                 return
@@ -482,7 +486,7 @@ class FbLiteAccessibilityService : AccessibilityService() {
             val getStartedBtn = findMatchingButton(nodes, GET_STARTED_TEXTS)
                 ?: findMatchingButton(nodes, CREATE_ACCOUNT_TEXTS)
                 ?: findStructuralPrimaryButton(nodes, editFields)
-            if (getStartedBtn != null && canTriggerStage("get_started", 800L, now)) {
+            if (getStartedBtn != null && canTriggerStage("get_started", 1250L, now)) {
                 markStage("get_started", now)
                 performSmartClick(getStartedBtn)
                 return
@@ -496,7 +500,7 @@ class FbLiteAccessibilityService : AccessibilityService() {
             hidePhoneShieldIfActive()
             val notNowBtn = findMatchingButton(nodes, NOT_NOW_TEXTS)
                 ?: findMatchingButton(nodes, SKIP_ONLY_TEXTS)
-            if (notNowBtn != null && canTriggerStage("save_login_not_now", 850L, now)) {
+            if (notNowBtn != null && canTriggerStage("save_login_not_now", 1300L, now)) {
                 markStage("save_login_not_now", now)
                 performSmartClick(notNowBtn)
                 return
@@ -528,7 +532,7 @@ class FbLiteAccessibilityService : AccessibilityService() {
                     }
                     return
                 }
-                if (canTriggerStage("agree_terms", 950L, now)) {
+                if (canTriggerStage("agree_terms", 1600L, now)) {
                     markStage("agree_terms", now)
                     performSmartClick(agreeBtn)
                     return
@@ -540,7 +544,7 @@ class FbLiteAccessibilityService : AccessibilityService() {
         if (containsAny(allLowerText, ONBOARDING_SKIP_KEYWORDS)) {
             hidePhoneShieldIfActive()
             val skipBtn = findMatchingButton(nodes, SKIP_ONLY_TEXTS + NOT_NOW_TEXTS)
-            if (skipBtn != null && canTriggerStage("onboarding_skip", 850L, now)) {
+            if (skipBtn != null && canTriggerStage("onboarding_skip", 1300L, now)) {
                 markStage("onboarding_skip", now)
                 performSmartClick(skipBtn)
                 return
@@ -552,7 +556,7 @@ class FbLiteAccessibilityService : AccessibilityService() {
             hidePhoneShieldIfActive()
             val btn = findMatchingButton(nodes, SKIP_ONLY_TEXTS + NOT_NOW_TEXTS)
                 ?: findMatchingButton(nodes, CONTINUE_ALLOW_TEXTS)
-            if (btn != null && canTriggerStage("pre_perm", 800L, now)) {
+            if (btn != null && canTriggerStage("pre_perm", 1200L, now)) {
                 markStage("pre_perm", now)
                 performSmartClick(btn)
                 return
@@ -573,7 +577,7 @@ class FbLiteAccessibilityService : AccessibilityService() {
             }
             val emptyPass = isNodeEmpty(passwordField)
             if (emptyPass) {
-                if (now - lastTextFillAtMs >= 220L) {
+                if (now - lastTextFillAtMs >= 480L) {
                     lastTextFillAtMs = now
                     sessionFilledPassword = setNodeText(passwordField, sessionPassword) || !isNodeEmpty(passwordField)
                 }
@@ -581,7 +585,7 @@ class FbLiteAccessibilityService : AccessibilityService() {
             }
             sessionFilledPassword = true
             val nextBtn = findPrimaryActionButton(nodes, NEXT_TEXTS, editFields)
-            if (nextBtn != null && canTriggerStage("password_next", 850L, now)) {
+            if (nextBtn != null && canTriggerStage("password_next", 1300L, now)) {
                 markStage("password_next", now)
                 performSmartClick(nextBtn)
                 return
@@ -731,7 +735,7 @@ class FbLiteAccessibilityService : AccessibilityService() {
                 } else {
                     hidePhoneShieldIfActive()
                 }
-                if (now - lastTextFillAtMs >= 220L) {
+                if (now - lastTextFillAtMs >= 480L) {
                     lastTextFillAtMs = now
                     val formattedPhone = if (allocatedPhoneNumber.startsWith("+")) allocatedPhoneNumber else "+$allocatedPhoneNumber"
                     sessionPhoneFilled = setNodeText(singleField, formattedPhone)
@@ -743,7 +747,7 @@ class FbLiteAccessibilityService : AccessibilityService() {
             sessionPhoneFilled = true
             hidePhoneShieldIfActive()
             val nextBtn = findPrimaryActionButton(nodes, NEXT_TEXTS, editFields)
-            if (nextBtn != null && canTriggerStage("phone_next", 850L, now)) {
+            if (nextBtn != null && canTriggerStage("phone_next", 1300L, now)) {
                 phoneNextClickedAtMs = now
                 markStage("phone_next", now)
                 hidePhoneShieldIfActive()
@@ -759,7 +763,7 @@ class FbLiteAccessibilityService : AccessibilityService() {
         val looksLikeEmailField = nonPasswordEdits.size == 1 && isEmailInput(nonPasswordEdits[0])
         if (looksLikeEmailField || (containsAny(allLowerText, EMAIL_SCREEN_KEYWORDS) && !containsAny(allLowerText, MOBILE_SCREEN_KEYWORDS))) {
             val useMobileBtn = findMatchingButton(nodes, USE_MOBILE_TEXTS)
-            if (useMobileBtn != null && canTriggerStage("switch_to_mobile", 800L, now)) {
+            if (useMobileBtn != null && canTriggerStage("switch_to_mobile", 1250L, now)) {
                 hidePhoneShieldIfActive()
                 markStage("switch_to_mobile", now)
                 performSmartClick(useMobileBtn)
@@ -780,7 +784,7 @@ class FbLiteAccessibilityService : AccessibilityService() {
                 val lField = nonPasswordEdits[1]
                 val needFirst = !isFieldFilledWith(fField, sessionFirstName) && !sessionNameFirstFilled
                 val needLast = !isFieldFilledWith(lField, sessionLastName) && !sessionNameLastFilled
-                if ((needFirst || needLast) && now - lastTextFillAtMs >= 200L) {
+                if ((needFirst || needLast) && now - lastTextFillAtMs >= 480L) {
                     lastTextFillAtMs = now
                     if (needFirst) {
                         sessionNameFirstFilled = setNodeText(fField, sessionFirstName) || getEffectiveNodeText(fField).isNotEmpty()
@@ -795,7 +799,7 @@ class FbLiteAccessibilityService : AccessibilityService() {
                 val fullName = "$sessionFirstName $sessionLastName".trim()
                 val singleNameField = nonPasswordEdits[0]
                 if (!isFieldFilledWith(singleNameField, fullName) && !sessionNameFirstFilled) {
-                    if (now - lastTextFillAtMs >= 200L) {
+                    if (now - lastTextFillAtMs >= 480L) {
                         lastTextFillAtMs = now
                         sessionNameFirstFilled = setNodeText(singleNameField, fullName) || getEffectiveNodeText(singleNameField).isNotEmpty()
                         filledNow = true
@@ -805,7 +809,7 @@ class FbLiteAccessibilityService : AccessibilityService() {
             if (filledNow) return
 
             val nextBtn = findPrimaryActionButton(nodes, NEXT_TEXTS, editFields)
-            if (nextBtn != null && canTriggerStage("name_next", 800L, now)) {
+            if (nextBtn != null && canTriggerStage("name_next", 1250L, now)) {
                 markStage("name_next", now)
                 performSmartClick(nextBtn)
                 return
@@ -842,12 +846,11 @@ class FbLiteAccessibilityService : AccessibilityService() {
             }
             val tapTarget = rawTarget?.let { findBestOptionTapTarget(it, nodes) }
 
-            // If we already tapped Next > 1.2s ago and are STILL on Gender screen, option tap didn't stick -> re-tap!
-            if (sessionGenderSelected && lastStageKey == "gender_next" && now - lastActionAtMs > 1200L) {
+            if (sessionGenderSelected && lastStageKey == "gender_next" && now - lastActionAtMs > 2100L) {
                 sessionGenderSelected = false
             }
 
-            if (tapTarget != null && !sessionGenderSelected && canTriggerStage("gender_pick", 350L, now)) {
+            if (tapTarget != null && !sessionGenderSelected && canTriggerStage("gender_pick", 650L, now)) {
                 sessionGenderSelected = true
                 lastGenderTapAtMs = now
                 lastActionAtMs = now
@@ -857,8 +860,8 @@ class FbLiteAccessibilityService : AccessibilityService() {
             }
             if (nextBtnForGender != null &&
                 (sessionGenderSelected || tapTarget == null) &&
-                now - lastGenderTapAtMs >= 240L &&
-                canTriggerStage("gender_next", 800L, now)
+                now - lastGenderTapAtMs >= 520L &&
+                canTriggerStage("gender_next", 1300L, now)
             ) {
                 markStage("gender_next", now)
                 performSmartClick(nextBtnForGender)
@@ -893,14 +896,14 @@ class FbLiteAccessibilityService : AccessibilityService() {
                     (n.isClickable && BIRTHDAY_SCREEN_KEYWORDS.any { t.contains(it) })
             }
             if (clickableBirthdayField != null && (!sessionBirthdayDone || stillShowsYoungYear) &&
-                canTriggerStage("birthday_open", 700L, now)
+                canTriggerStage("birthday_open", 1100L, now)
             ) {
                 markStage("birthday_open", now)
                 performSmartClick(clickableBirthdayField)
                 return
             }
             val nextBtn = findPrimaryActionButton(nodes, NEXT_TEXTS, editFields)
-            if (nextBtn != null && !stillShowsYoungYear && canTriggerStage("birthday_next", 800L, now)) {
+            if (nextBtn != null && !stillShowsYoungYear && canTriggerStage("birthday_next", 1250L, now)) {
                 sessionBirthdayDone = true
                 markStage("birthday_next", now)
                 performSmartClick(nextBtn)
@@ -1011,7 +1014,7 @@ class FbLiteAccessibilityService : AccessibilityService() {
         }
 
         if (realWheelYear != null && realWheelYear > 2006) {
-            if (now - lastBirthdayScrollAtMs < 180L) return true
+            if (now - lastBirthdayScrollAtMs < 340L) return true
             lastBirthdayScrollAtMs = now
 
             if (editableYear != null && yearEditAttemptCount < 2) {
@@ -1028,7 +1031,6 @@ class FbLiteAccessibilityService : AccessibilityService() {
             }
             lastObservedYearVal = realWheelYear
 
-            // Fast batch scroll: change 5 years per pulse when falling back to wheel scroll
             val scrollTarget = yearPicker ?: (editableYear ?: yearPickerChildren.firstOrNull())?.let(::findScrollableAncestor)
             if (scrollTarget != null) {
                 val action = if (reverseYearScrollDirection) {
@@ -1036,7 +1038,7 @@ class FbLiteAccessibilityService : AccessibilityService() {
                 } else {
                     AccessibilityNodeInfo.ACTION_SCROLL_BACKWARD
                 }
-                val steps = ((realWheelYear - sessionBirthYear).coerceIn(1, 6))
+                val steps = ((realWheelYear - sessionBirthYear).coerceIn(1, 5))
                 var anyScrolled = false
                 repeat(steps) {
                     if (scrollTarget.performAction(action)) {
@@ -1063,13 +1065,13 @@ class FbLiteAccessibilityService : AccessibilityService() {
         }
 
         // Wait briefly if EditText just committed and still shows focus without neighbor confirmation
-        if (editableYear != null && editableYear.isFocused && isTypedValueUncommitted && now - lastYearEditCommitMs < 400L) {
+        if (editableYear != null && editableYear.isFocused && isTypedValueUncommitted && now - lastYearEditCommitMs < 650L) {
             commitNumberPickerEditText(editableYear, pickers, yearPicker)
             return true
         }
 
         // Real wheel year is confirmed <= 2006 -> tap Set / Définir / OK
-        if (setButton != null && canTriggerStage("picker_set", 600L, now)) {
+        if (setButton != null && canTriggerStage("picker_set", 950L, now)) {
             sessionBirthdayDone = true
             yearEditAttemptCount = 0
             markStage("picker_set", now)
@@ -1077,7 +1079,7 @@ class FbLiteAccessibilityService : AccessibilityService() {
             return true
         }
         val nextBtn = findPrimaryActionButton(nodes, NEXT_TEXTS, editFields)
-        if (nextBtn != null && canTriggerStage("picker_next", 750L, now)) {
+        if (nextBtn != null && canTriggerStage("picker_next", 1100L, now)) {
             sessionBirthdayDone = true
             yearEditAttemptCount = 0
             markStage("picker_next", now)
@@ -1241,8 +1243,27 @@ class FbLiteAccessibilityService : AccessibilityService() {
         }
     }
 
+    private fun isTargetLoadingScreen(
+        nodes: List<AccessibilityNodeInfo>,
+        allLowerText: String
+    ): Boolean {
+        if (containsAny(allLowerText, listOf("creating your account", "loading...", "অ্যাকাউন্ট তৈরি হচ্ছে", "দয়া করে অপেক্ষা করুন", "দয়া করে অপেক্ষা করুন"))) {
+            return true
+        }
+        val hasProgress = nodes.any { n ->
+            val cls = n.className?.toString().orEmpty()
+            (cls.endsWith("ProgressBar") || cls.contains("Progress", ignoreCase = true)) && n.isVisibleToUser
+        }
+        if (!hasProgress) return false
+        val hasActionButton = findMatchingButton(
+            nodes,
+            NEXT_TEXTS + AGREE_TEXTS + CREATE_ACCOUNT_TEXTS + GET_STARTED_TEXTS + NOT_NOW_TEXTS + SKIP_ONLY_TEXTS
+        ) != null
+        return !hasActionButton
+    }
+
     private fun canTriggerStage(stage: String, cooldownMs: Long, now: Long): Boolean {
-        if (lastStageKey != stage) return now - lastActionAtMs >= 150L
+        if (lastStageKey != stage) return now - lastActionAtMs >= 420L
         return now - lastActionAtMs >= cooldownMs
     }
 
@@ -1540,7 +1561,7 @@ class FbLiteAccessibilityService : AccessibilityService() {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.N) return false
         return try {
             val path = Path().apply { moveTo(x, y) }
-            val stroke = GestureDescription.StrokeDescription(path, 0L, 35L)
+            val stroke = GestureDescription.StrokeDescription(path, 0L, 65L)
             val gesture = GestureDescription.Builder().addStroke(stroke).build()
             dispatchGesture(gesture, null, null)
         } catch (_: Throwable) {
@@ -1555,7 +1576,7 @@ class FbLiteAccessibilityService : AccessibilityService() {
                 moveTo(x1, y1)
                 lineTo(x2, y2)
             }
-            val stroke = GestureDescription.StrokeDescription(path, 0L, 130L)
+            val stroke = GestureDescription.StrokeDescription(path, 0L, 210L)
             val gesture = GestureDescription.Builder().addStroke(stroke).build()
             dispatchGesture(gesture, null, null)
         } catch (_: Throwable) {

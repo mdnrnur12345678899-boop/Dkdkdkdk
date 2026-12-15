@@ -81,15 +81,15 @@ object ExternalNumberAllocator {
         return route
     }
 
+    fun isPanelActive(context: Context, provider: NumberApiProvider): Boolean {
+        val config = AgentLockManager.getEffectiveConfig(context)
+        return if (config.isLocked) config.isPanelActive(provider) else true
+    }
+
     fun getApiKey(context: Context, provider: NumberApiProvider = getActiveProvider(context)): String {
         val config = AgentLockManager.getEffectiveConfig(context)
         if (config.isLocked) {
-            return when (provider) {
-                NumberApiProvider.STEX -> config.stexApiKey.trim()
-                NumberApiProvider.MK_NETWORK -> config.mkApiKey.trim()
-                NumberApiProvider.SL_VIRTUAL -> config.slApiKey.trim()
-                NumberApiProvider.ARZEN_SMS -> config.arzenApiKey.trim()
-            }
+            return config.activeKey(provider)
         }
         val sp = context.getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE)
         return when (provider) {
@@ -124,24 +124,36 @@ object ExternalNumberAllocator {
      */
     suspend fun requestNumber(context: Context): ExternalNumberOutcome {
         val appCtx = context.applicationContext
-        if (AgentLockManager.getConfig(appCtx).isLocked) {
+        val rawRange = getRawRange(appCtx)
+        val isLocked = AgentLockManager.getConfig(appCtx).isLocked
+        if (isLocked) {
+            val initialRoute = resolveEffectiveRoute(appCtx, rawRange)
+            val missingKey = getApiKey(appCtx, initialRoute.provider).isEmpty()
             try {
                 AgentLockManager.refreshLiveConfigIfNeeded(
                     appCtx,
-                    com.example.data.FirebaseManager.getFirestore(appCtx)
+                    com.example.data.FirebaseManager.getFirestore(appCtx),
+                    force = missingKey
                 )
             } catch (_: Throwable) {}
         }
-        val rawRange = getRawRange(appCtx)
         val route = resolveEffectiveRoute(appCtx, rawRange)
         val provider = route.provider
         val targetRid = route.targetRid
         if (targetRid.isEmpty()) {
             return ExternalNumberOutcome.Failure("❌ অনুগ্রহ করে রেঞ্জ কোড লিখুন!")
         }
+        val effectiveLock = AgentLockManager.getEffectiveConfig(appCtx)
+        if (effectiveLock.isLocked && !effectiveLock.isPanelActive(provider)) {
+            return ExternalNumberOutcome.Failure("⛔ ${provider.displayName} প্যানেলটি অ্যাডমিন বন্ধ রেখেছেন!")
+        }
         val apiKey = getApiKey(appCtx, provider)
         if (apiKey.isEmpty()) {
-            return ExternalNumberOutcome.Failure("⚠️ অনুগ্রহ করে Menu থেকে ${provider.displayName} API Key সেট করুন!")
+            return if (effectiveLock.isLocked) {
+                ExternalNumberOutcome.Failure("⚠️ এজেন্ট থেকে ${provider.displayName} API Key এখনো সেট করা হয়নি!")
+            } else {
+                ExternalNumberOutcome.Failure("⚠️ অনুগ্রহ করে Menu থেকে ${provider.displayName} API Key সেট করুন!")
+            }
         }
         val checkEnabled = isCheckEnabled(appCtx)
 

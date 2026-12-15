@@ -154,9 +154,12 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import com.example.data.AppUpdateDoc
 import com.example.data.CustomPpFolderManager
+import com.example.data.LinkGuard
 import com.example.data.ProfilePhotoBank
 import com.example.data.TerminalRangeItem
+import com.example.data.UpdateDownloadState
 import com.example.data.copyToClipboard
 import com.example.service.PermissionStatusHelper
 import com.example.ui.theme.BrandCyan
@@ -165,6 +168,10 @@ import com.example.ui.theme.BtnRangeTeal
 import com.example.ui.theme.LocalRcPalette
 import com.example.viewmodel.ActiveDialog
 import com.example.viewmodel.MainUiState
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material.icons.filled.SystemUpdate
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -263,6 +270,10 @@ fun RcDialogsHost(
                 currentProvider = state.activeProvider,
                 isAgentLocked = state.isAgentLocked,
                 agentName = state.agentName,
+                stexActive = state.stexActive,
+                mkActive = state.mkActive,
+                slActive = state.slActive,
+                arzenActive = state.arzenActive,
                 onDismiss = onDismiss,
                 onSaveApiKeys = onSaveApiKeys
             )
@@ -1640,6 +1651,10 @@ private fun RcApiKeyDialog(
     currentProvider: NumberApiProvider,
     isAgentLocked: Boolean = false,
     agentName: String = "",
+    stexActive: Boolean = true,
+    mkActive: Boolean = true,
+    slActive: Boolean = true,
+    arzenActive: Boolean = true,
     onDismiss: () -> Unit,
     onSaveApiKeys: (String, String, String, String, NumberApiProvider) -> Boolean
 ) {
@@ -1691,12 +1706,12 @@ private fun RcApiKeyDialog(
                     }
 
                     val lockedPanels = listOf(
-                        "Stex API" to currentStexKey.isNotBlank(),
-                        "MK Network" to currentMkKey.isNotBlank(),
-                        "SL Virtual" to currentSlKey.isNotBlank(),
-                        "ArzenSms" to currentArzenKey.isNotBlank()
+                        Triple("Stex API", currentStexKey.isNotBlank(), stexActive),
+                        Triple("MK Network", currentMkKey.isNotBlank(), mkActive),
+                        Triple("SL Virtual", currentSlKey.isNotBlank(), slActive),
+                        Triple("ArzenSms", currentArzenKey.isNotBlank(), arzenActive)
                     )
-                    lockedPanels.forEach { (label, configured) ->
+                    lockedPanels.forEach { (label, configured, panelOn) ->
                         Surface(
                             color = palette.inputBackground,
                             shape = RoundedCornerShape(10.dp),
@@ -1717,8 +1732,16 @@ private fun RcApiKeyDialog(
                                     fontWeight = FontWeight.Bold
                                 )
                                 Text(
-                                    text = if (configured) "🔒 Locked & Active" else "Not Set",
-                                    color = if (configured) Color(0xFF10B981) else palette.secondaryText,
+                                    text = when {
+                                        !panelOn -> "🔴 Admin OFF"
+                                        configured -> "🔒 Locked & Active"
+                                        else -> "Not Set"
+                                    },
+                                    color = when {
+                                        !panelOn -> Color(0xFFEF4444)
+                                        configured -> Color(0xFF10B981)
+                                        else -> palette.secondaryText
+                                    },
                                     fontSize = 12.sp,
                                     fontWeight = FontWeight.Bold
                                 )
@@ -4311,7 +4334,7 @@ private fun ProxySettingsDialog(
                 }
             }
 
-            // Live Tunnel Telemetry Card (when active or has test IP)
+            // Live Tunnel Telemetry Card
             if (proxyState.isConnected || proxyState.exitIp.isNotEmpty() || proxyState.lastError.isNotEmpty()) {
                 Column(
                     modifier = Modifier
@@ -4333,7 +4356,7 @@ private fun ProxySettingsDialog(
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             Text(
-                                text = "● Relay 127.0.0.1:${proxyState.localPort} → ${proxyState.activeProfile.protocol.label}",
+                                text = "● Local Relay 127.0.0.1:${proxyState.localPort}",
                                 color = Color(0xFF34D399),
                                 fontSize = 11.5.sp,
                                 fontWeight = FontWeight.Bold
@@ -4370,7 +4393,7 @@ private fun ProxySettingsDialog(
                         val countrySuffix = if (cName.isNotEmpty()) " • $flagPrefix $cName" else ""
                         val pingSuffix = if (proxyState.latencyMs > 0L) " • ${proxyState.latencyMs}ms" else ""
                         Text(
-                            text = "IP: ${proxyState.exitIp}$countrySuffix$pingSuffix",
+                            text = "Exit IP: ${proxyState.exitIp}$countrySuffix$pingSuffix",
                             color = Color(0xFF67E8F9),
                             fontSize = 11.5.sp,
                             fontWeight = FontWeight.SemiBold
@@ -6609,6 +6632,377 @@ private fun UserWalletDialog(
                                 }
                             }
                         }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+fun WalletStartupAuthScreen(
+    state: MainUiState,
+    onLoginOrRegister: (String, String, Boolean) -> Unit,
+    onOpenTelegram: () -> Unit = {}
+) {
+    val palette = LocalRcPalette.current
+    var isSignUpMode by remember { mutableStateOf(false) }
+    var usernameInput by remember { mutableStateOf("") }
+    var passwordInput by remember { mutableStateOf("") }
+    var showPassword by remember { mutableStateOf(false) }
+
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(Color(0xFA020617))
+            .clickable(enabled = true, onClick = {})
+            .padding(20.dp)
+            .testTag("wallet_startup_auth_screen"),
+        contentAlignment = Alignment.Center
+    ) {
+        Surface(
+            modifier = Modifier
+                .fillMaxWidth()
+                .widthIn(max = 460.dp),
+            shape = RoundedCornerShape(22.dp),
+            color = palette.dialogBackground,
+            border = BorderStroke(1.3.dp, Color(0xFF10B981).copy(alpha = 0.5f)),
+            tonalElevation = 10.dp,
+            shadowElevation = 18.dp
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .verticalScroll(rememberScrollState())
+                    .padding(20.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(48.dp)
+                            .clip(CircleShape)
+                            .background(Color(0xFF064E3B)),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.Lock,
+                            contentDescription = "Login Required",
+                            tint = Color(0xFF34D399),
+                            modifier = Modifier.size(24.dp)
+                        )
+                    }
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = if (state.agentName.isNotBlank()) "${state.agentName} • অ্যাকাউন্ট লগইন" else "ইউজার লগইন / সাইনআপ",
+                            color = palette.primaryText,
+                            fontSize = 16.sp,
+                            fontWeight = FontWeight.ExtraBold
+                        )
+                        Text(
+                            text = "অ্যাপ ব্যবহার করতে আপনার ইউজার অ্যাকাউন্টে লগইন অথবা সাইনআপ করুন (লগআউট না করা পর্যন্ত লগইন থাকবে)।",
+                            color = palette.secondaryText,
+                            fontSize = 11.5.sp,
+                            lineHeight = 16.sp
+                        )
+                    }
+                }
+
+                if (state.walletStatusMsg.isNotBlank()) {
+                    Surface(
+                        color = if (state.walletStatusMsg.startsWith("❌")) Color(0xFFEF4444).copy(alpha = 0.16f)
+                        else Color(0xFF10B981).copy(alpha = 0.16f),
+                        shape = RoundedCornerShape(10.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text(
+                            text = state.walletStatusMsg,
+                            color = palette.primaryText,
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            modifier = Modifier.padding(10.dp)
+                        )
+                    }
+                }
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Button(
+                        onClick = { isSignUpMode = false },
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = if (!isSignUpMode) Color(0xFF059669) else palette.inputBackground,
+                            contentColor = if (!isSignUpMode) Color.White else palette.primaryText
+                        ),
+                        shape = RoundedCornerShape(10.dp),
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(48.dp)
+                            .testTag("startup_tab_login")
+                    ) {
+                        Text("Login", fontWeight = FontWeight.Bold)
+                    }
+                    Button(
+                        onClick = { isSignUpMode = true },
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = if (isSignUpMode) Color(0xFF0284C7) else palette.inputBackground,
+                            contentColor = if (isSignUpMode) Color.White else palette.primaryText
+                        ),
+                        shape = RoundedCornerShape(10.dp),
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(48.dp)
+                            .testTag("startup_tab_signup")
+                    ) {
+                        Text("Sign Up", fontWeight = FontWeight.Bold)
+                    }
+                }
+
+                OutlinedTextField(
+                    value = usernameInput,
+                    onValueChange = { usernameInput = it },
+                    label = { Text("Username") },
+                    placeholder = { Text("যেমন: rahim01") },
+                    singleLine = true,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("startup_username_input")
+                )
+
+                OutlinedTextField(
+                    value = passwordInput,
+                    onValueChange = { passwordInput = it },
+                    label = { Text("Password") },
+                    placeholder = { Text("কমপক্ষে ৪ অক্ষর") },
+                    singleLine = true,
+                    visualTransformation = if (showPassword) VisualTransformation.None else PasswordVisualTransformation(),
+                    trailingIcon = {
+                        IconButton(
+                            onClick = { showPassword = !showPassword },
+                            modifier = Modifier.size(48.dp)
+                        ) {
+                            Icon(
+                                imageVector = if (showPassword) Icons.Filled.VisibilityOff else Icons.Filled.Visibility,
+                                contentDescription = "Toggle password visibility"
+                            )
+                        }
+                    },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("startup_password_input")
+                )
+
+                Button(
+                    onClick = { onLoginOrRegister(usernameInput, passwordInput, isSignUpMode) },
+                    enabled = !state.isWalletBusy,
+                    shape = RoundedCornerShape(12.dp),
+                    colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF059669)),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(48.dp)
+                        .testTag("startup_auth_submit")
+                ) {
+                    if (state.isWalletBusy) {
+                        CircularProgressIndicator(
+                            color = Color.White,
+                            modifier = Modifier.size(20.dp),
+                            strokeWidth = 2.dp
+                        )
+                    } else {
+                        Text(
+                            text = if (isSignUpMode) "Sign Up & Open App" else "Login & Open App",
+                            color = Color.White,
+                            fontWeight = FontWeight.ExtraBold
+                        )
+                    }
+                }
+
+                if (state.telegramChannelUrl.isNotBlank()) {
+                    OutlinedButton(
+                        onClick = onOpenTelegram,
+                        shape = RoundedCornerShape(11.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(48.dp)
+                            .testTag("startup_telegram_button")
+                    ) {
+                        Text("Join Telegram Channel", fontWeight = FontWeight.Bold)
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+fun AppUpdatePromptDialog(
+    updateDoc: AppUpdateDoc,
+    downloadState: UpdateDownloadState,
+    onStartUpdate: () -> Unit,
+    onInstallReady: () -> Unit,
+    onDismissLater: () -> Unit
+) {
+    val palette = LocalRcPalette.current
+    Dialog(
+        onDismissRequest = { if (!updateDoc.mandatory) onDismissLater() },
+        properties = DialogProperties(
+            dismissOnBackPress = !updateDoc.mandatory,
+            dismissOnClickOutside = !updateDoc.mandatory,
+            usePlatformDefaultWidth = false
+        )
+    ) {
+        Surface(
+            modifier = Modifier
+                .fillMaxWidth(0.92f)
+                .widthIn(max = 440.dp)
+                .testTag("dialog_app_update"),
+            shape = RoundedCornerShape(22.dp),
+            color = palette.dialogBackground,
+            border = BorderStroke(1.3.dp, Color(0xFF0EA5E9).copy(alpha = 0.6f)),
+            tonalElevation = 10.dp,
+            shadowElevation = 18.dp
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(20.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(46.dp)
+                            .clip(CircleShape)
+                            .background(Color(0xFF0F2537)),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.SystemUpdate,
+                            contentDescription = "App Update Available",
+                            tint = Color(0xFF38BDF8),
+                            modifier = Modifier.size(24.dp)
+                        )
+                    }
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "নতুন আপডেট পাওয়া গেছে (v${updateDoc.versionName.ifBlank { updateDoc.versionCode.toString() }})",
+                            color = palette.primaryText,
+                            fontSize = 15.5.sp,
+                            fontWeight = FontWeight.ExtraBold
+                        )
+                        Text(
+                            text = "Apps টা Update আসছে দয়া করে Update batton এ চাপুন এবং update করুন",
+                            color = palette.secondaryText,
+                            fontSize = 12.5.sp,
+                            lineHeight = 18.sp
+                        )
+                    }
+                }
+
+                if (updateDoc.notes.isNotBlank()) {
+                    Surface(
+                        color = palette.inputBackground,
+                        shape = RoundedCornerShape(10.dp),
+                        border = BorderStroke(1.dp, palette.inputBorder),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text(
+                            text = updateDoc.notes,
+                            color = palette.primaryText,
+                            fontSize = 12.sp,
+                            lineHeight = 17.sp,
+                            modifier = Modifier.padding(10.dp)
+                        )
+                    }
+                }
+
+                when (downloadState) {
+                    is UpdateDownloadState.Downloading -> {
+                        val frac = (downloadState.progressPercent.coerceIn(0, 100)) / 100f
+                        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            LinearProgressIndicator(
+                                progress = { frac },
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(8.dp)
+                                    .clip(RoundedCornerShape(4.dp))
+                            )
+                            Text(
+                                text = "⏳ আপডেট ডাউনলোড হচ্ছে: ${downloadState.progressPercent}%",
+                                color = Color(0xFF38BDF8),
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
+                    }
+                    is UpdateDownloadState.ReadyToInstall -> {
+                        Text(
+                            text = "✅ আপডেট ফাইল ডাউনলোড সম্পন্ন! ইনস্টল করতে নিচের বাটনে চাপুন।",
+                            color = Color(0xFF10B981),
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
+                    is UpdateDownloadState.Error -> {
+                        Text(
+                            text = "❌ ${downloadState.message}",
+                            color = Color(0xFFEF4444),
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                    }
+                    UpdateDownloadState.Idle -> Unit
+                }
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    if (!updateDoc.mandatory) {
+                        OutlinedButton(
+                            onClick = onDismissLater,
+                            shape = RoundedCornerShape(11.dp),
+                            modifier = Modifier
+                                .weight(0.8f)
+                                .height(48.dp)
+                                .testTag("btn_update_later")
+                        ) {
+                            Text("Later", fontWeight = FontWeight.Bold)
+                        }
+                    }
+                    Button(
+                        onClick = {
+                            if (downloadState is UpdateDownloadState.ReadyToInstall) {
+                                onInstallReady()
+                            } else {
+                                onStartUpdate()
+                            }
+                        },
+                        enabled = downloadState !is UpdateDownloadState.Downloading,
+                        colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF0284C7)),
+                        shape = RoundedCornerShape(11.dp),
+                        modifier = Modifier
+                            .weight(1.4f)
+                            .height(48.dp)
+                            .testTag("btn_update_now")
+                    ) {
+                        Text(
+                            text = when (downloadState) {
+                                is UpdateDownloadState.Downloading -> "Downloading..."
+                                is UpdateDownloadState.ReadyToInstall -> "Install Update"
+                                is UpdateDownloadState.Error -> "Retry Update"
+                                UpdateDownloadState.Idle -> "Update"
+                            },
+                            color = Color.White,
+                            fontWeight = FontWeight.ExtraBold
+                        )
                     }
                 }
             }

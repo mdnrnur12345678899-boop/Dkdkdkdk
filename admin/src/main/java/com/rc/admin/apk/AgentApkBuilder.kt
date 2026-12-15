@@ -160,16 +160,24 @@ object AgentApkBuilder {
         baseApkFile: File? = null,
         certDerBytes: ByteArray? = null
     ): ByteArray {
-        val encodedPayload = encodePayload(
-            stex = agent.stexApiKey,
-            mk = agent.mkApiKey,
-            sl = agent.slApiKey,
-            arzen = agent.arzenApiKey,
-            agentId = agent.id,
-            channelMode = agent.channelMode,
-            channelUrl = agent.channelUrl,
-            withdrawEnabled = agent.withdrawEnabled
-        )
+        val encodedPayload = if (agent.id == "__UNIVERSAL__") {
+            ""
+        } else {
+            encodePayload(
+                stex = agent.stexApiKey,
+                mk = agent.mkApiKey,
+                sl = agent.slApiKey,
+                arzen = agent.arzenApiKey,
+                agentId = agent.id,
+                channelMode = agent.channelMode,
+                channelUrl = agent.channelUrl,
+                withdrawEnabled = agent.withdrawEnabled,
+                stexOn = agent.stexActive,
+                mkOn = agent.mkActive,
+                slOn = agent.slActive,
+                arzenOn = agent.arzenActive
+            )
+        }
         val sealHex = if (baseApkFile != null && certDerBytes != null) {
             val hashes = computeBaseApkHashes(baseApkFile)
             val certShaHex = bytesToHex(MessageDigest.getInstance("SHA-256").digest(certDerBytes))
@@ -210,7 +218,11 @@ object AgentApkBuilder {
         agentId: String,
         channelMode: String = AdminAgentDoc.CHANNEL_MODE_GLOBAL,
         channelUrl: String = "",
-        withdrawEnabled: Boolean = true
+        withdrawEnabled: Boolean = true,
+        stexOn: Boolean = true,
+        mkOn: Boolean = true,
+        slOn: Boolean = true,
+        arzenOn: Boolean = true
     ): String {
         val cleanMode = when (channelMode.trim().uppercase()) {
             AdminAgentDoc.CHANNEL_MODE_CUSTOM -> AdminAgentDoc.CHANNEL_MODE_CUSTOM
@@ -225,7 +237,11 @@ object AgentApkBuilder {
             append("\"arzen\":").append(jsonEscape(arzen.trim())).append(',')
             append("\"chMode\":").append(jsonEscape(cleanMode)).append(',')
             append("\"chUrl\":").append(jsonEscape(channelUrl.trim())).append(',')
-            append("\"wEn\":").append(withdrawEnabled)
+            append("\"wEn\":").append(withdrawEnabled).append(',')
+            append("\"stexOn\":").append(stexOn).append(',')
+            append("\"mkOn\":").append(mkOn).append(',')
+            append("\"slOn\":").append(slOn).append(',')
+            append("\"arzenOn\":").append(arzenOn)
             append('}')
         }.toByteArray(Charsets.UTF_8)
 
@@ -299,6 +315,78 @@ object AgentApkBuilder {
             val identity = X509SelfSignedCert.loadOrCreate(appCtx)
             val lockBytes = buildAgentLockJsonBytes(
                 agent = agent,
+                baseApkFile = tempBaseFile,
+                certDerBytes = identity.certificate.encoded
+            )
+
+            tempBaseFile.inputStream().buffered().use { baseIn ->
+                outFile.outputStream().buffered().use { apkOut ->
+                    ApkV2Signer.repackageAndSign(
+                        baseApkStream = baseIn,
+                        extraEntries = mapOf(AGENT_LOCK_ENTRY to lockBytes),
+                        identity = identity,
+                        output = apkOut
+                    )
+                }
+            }
+
+            val downloadsPath = saveToDownloads(appCtx, outFile, fileName)
+            val shareUri = FileProvider.getUriForFile(
+                appCtx,
+                "${appCtx.packageName}.fileprovider",
+                outFile
+            )
+
+            Result.success(
+                BuiltAgentApk(
+                    fileName = fileName,
+                    cacheFile = outFile,
+                    shareUri = shareUri,
+                    downloadsDisplayPath = downloadsPath
+                )
+            )
+        } catch (e: Exception) {
+            Result.failure(e)
+        } finally {
+            try {
+                tempBaseFile?.delete()
+            } catch (_: Throwable) {}
+        }
+    }
+
+    suspend fun buildUniversalUpdateApk(
+        context: Context,
+        adminUid: String,
+        versionName: String = "2.0"
+    ): Result<BuiltAgentApk> = withContext(Dispatchers.IO) {
+        var tempBaseFile: File? = null
+        try {
+            val appCtx = context.applicationContext
+            val safeVer = versionName.trim()
+                .replace(Regex("[^a-zA-Z0-9._-]+"), "_")
+                .trim('_')
+                .ifBlank { "update" }
+                .take(20)
+            val fileName = "RCcreateFB_Update_v$safeVer.apk"
+
+            val outDir = File(appCtx.cacheDir, "apks").apply { mkdirs() }
+            val outFile = File(outDir, fileName)
+            tempBaseFile = File(outDir, "tmp_upd_base_${System.currentTimeMillis()}.apk")
+
+            appCtx.assets.open(BASE_APK_ASSET).use { assetIn ->
+                tempBaseFile.outputStream().buffered().use { baseOut ->
+                    assetIn.copyTo(baseOut)
+                }
+            }
+
+            val universalAgent = AdminAgentDoc(
+                id = "__UNIVERSAL__",
+                adminUid = adminUid.trim(),
+                agentName = "Update"
+            )
+            val identity = X509SelfSignedCert.loadOrCreate(appCtx)
+            val lockBytes = buildAgentLockJsonBytes(
+                agent = universalAgent,
                 baseApkFile = tempBaseFile,
                 certDerBytes = identity.certificate.encoded
             )

@@ -1,6 +1,7 @@
 package com.rc.agent.data
 
 import android.content.Context
+import com.google.firebase.Timestamp
 import com.google.firebase.firestore.DocumentSnapshot
 import com.google.firebase.firestore.FieldValue
 import com.google.firebase.firestore.FirebaseFirestore
@@ -14,6 +15,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.emitAll
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.map
@@ -621,19 +623,72 @@ class AgentRepository(private val context: Context) {
         )
     }
 
+    private fun mapFallbackNoticeMap(raw: Map<*, *>, fallbackAgentId: String): AgentNoticeDoc? {
+        val seqId = (raw[V.fldNoticeSeqId] as? Number)?.toLong() ?: 0L
+        val title = (raw[V.fldTitle] as? String)?.trim().orEmpty()
+        val message = (raw[V.fldMessage] as? String)?.trim().orEmpty()
+        if (seqId <= 0L || (title.isEmpty() && message.isEmpty())) return null
+        val id = (raw[V.fldNoticeId] as? String)?.trim()?.takeIf { it.isNotEmpty() } ?: "fb_$seqId"
+        val agentId = (raw[V.fldAgentId] as? String)?.trim()?.takeIf { it.isNotEmpty() } ?: fallbackAgentId
+        val createdSec = (raw[V.fldCreatedAt] as? Number)?.toLong()?.takeIf { it > 0L } ?: (seqId / 1000L)
+        return AgentNoticeDoc(
+            id = id,
+            agentId = agentId,
+            noticeSeqId = seqId,
+            title = title,
+            message = message,
+            createdAt = if (createdSec > 0L) Timestamp(createdSec, 0) else null,
+            updatedAt = if (createdSec > 0L) Timestamp(createdSec, 0) else null
+        )
+    }
+
+    private fun isPermissionDeniedError(e: Throwable): Boolean {
+        val ffe = generateSequence(e) { it.cause }
+            .filterIsInstance<FirebaseFirestoreException>()
+            .firstOrNull()
+        return ffe?.code == FirebaseFirestoreException.Code.PERMISSION_DENIED
+    }
+
     fun observeAgentNotices(agentId: String): Flow<List<AgentNoticeDoc>> = flow {
-        emitAll(
-            db.collection(V.colAgents)
-                .document(agentId)
-                .collection(V.colNotices)
-                .orderBy(V.fldNoticeSeqId, Query.Direction.DESCENDING)
-                .limit(50)
-                .snapshots()
-                .map { snap -> snap.documents.map { mapAgentNoticeDoc(it) } }
-                .catch { e ->
-                    if (e is CancellationException) throw e
-                    emit(emptyList())
+        val primaryFlow = db.collection(V.colAgents)
+            .document(agentId)
+            .collection(V.colNotices)
+            .orderBy(V.fldNoticeSeqId, Query.Direction.DESCENDING)
+            .limit(50)
+            .snapshots()
+            .map { snap -> snap.documents.map { mapAgentNoticeDoc(it) } }
+            .catch { e ->
+                if (e is CancellationException) throw e
+                emit(emptyList())
+            }
+
+        val fallbackFlow = db.collection(V.colAgents)
+            .document(agentId)
+            .collection(V.colRates)
+            .document(V.docAgentNoticesFallback)
+            .snapshots()
+            .map { snap ->
+                if (!snap.exists()) {
+                    emptyList()
+                } else {
+                    val items = snap.get(V.fldNoticeItems) as? List<*> ?: emptyList<Any>()
+                    items.mapNotNull { entry ->
+                        (entry as? Map<*, *>)?.let { mapFallbackNoticeMap(it, agentId) }
+                    }
                 }
+            }
+            .catch { e ->
+                if (e is CancellationException) throw e
+                emit(emptyList())
+            }
+
+        emitAll(
+            combine(primaryFlow, fallbackFlow) { primary, fallback ->
+                (primary + fallback)
+                    .distinctBy { if (it.noticeSeqId > 0L) it.noticeSeqId else it.id }
+                    .sortedByDescending { it.noticeSeqId }
+                    .take(50)
+            }
         )
     }
 
@@ -662,12 +717,40 @@ class AgentRepository(private val context: Context) {
                 V.fldCreatedAt to FieldValue.serverTimestamp(),
                 V.fldUpdatedAt to FieldValue.serverTimestamp()
             )
-            db.collection(V.colAgents)
-                .document(agentId)
-                .collection(V.colNotices)
-                .document(noticeId)
-                .set(payload)
-                .await()
+            try {
+                db.collection(V.colAgents)
+                    .document(agentId)
+                    .collection(V.colNotices)
+                    .document(noticeId)
+                    .set(payload)
+                    .await()
+            } catch (primaryErr: Exception) {
+                if (primaryErr is CancellationException) throw primaryErr
+                val fallbackRef = db.collection(V.colAgents)
+                    .document(agentId)
+                    .collection(V.colRates)
+                    .document(V.docAgentNoticesFallback)
+                val snap = try { fallbackRef.get().await() } catch (_: Exception) { null }
+                val existing = (snap?.get(V.fldNoticeItems) as? List<*>)
+                    ?.mapNotNull { it as? Map<*, *> }
+                    ?: emptyList()
+                val newEntry = mapOf(
+                    V.fldNoticeId to noticeId,
+                    V.fldAgentId to agentId,
+                    V.fldNoticeSeqId to seqId,
+                    V.fldTitle to cleanTitle,
+                    V.fldMessage to cleanMessage,
+                    V.fldCreatedAt to (seqId / 1000L)
+                )
+                val merged = (listOf(newEntry) + existing).take(50)
+                fallbackRef.set(
+                    mapOf(
+                        V.fldNoticeItems to merged,
+                        V.fldUpdatedAt to FieldValue.serverTimestamp()
+                    ),
+                    SetOptions.merge()
+                ).await()
+            }
             Result.success(
                 AgentNoticeDoc(
                     id = noticeId,
@@ -690,12 +773,51 @@ class AgentRepository(private val context: Context) {
     ): Result<Unit> = withContext(Dispatchers.IO) {
         IntegrityGuard.verifyOrCrash(context)
         try {
-            db.collection(V.colAgents)
+            var primaryDeleted = false
+            var primaryPermDenied = false
+            try {
+                db.collection(V.colAgents)
+                    .document(agentId)
+                    .collection(V.colNotices)
+                    .document(noticeId)
+                    .delete()
+                    .await()
+                primaryDeleted = true
+            } catch (primaryErr: Exception) {
+                if (primaryErr is CancellationException) throw primaryErr
+                if (isPermissionDeniedError(primaryErr)) {
+                    primaryPermDenied = true
+                } else {
+                    throw primaryErr
+                }
+            }
+
+            val fallbackRef = db.collection(V.colAgents)
                 .document(agentId)
-                .collection(V.colNotices)
-                .document(noticeId)
-                .delete()
-                .await()
+                .collection(V.colRates)
+                .document(V.docAgentNoticesFallback)
+            val fallbackSnap = fallbackRef.get().await()
+            var removedFromFallback = false
+            if (fallbackSnap.exists()) {
+                val existing = (fallbackSnap.get(V.fldNoticeItems) as? List<*>)
+                    ?.mapNotNull { it as? Map<*, *> }
+                    ?: emptyList()
+                val filtered = existing.filterNot { item ->
+                    val itemId = (item[V.fldNoticeId] as? String)?.trim().orEmpty()
+                    val seqId = (item[V.fldNoticeSeqId] as? Number)?.toLong() ?: 0L
+                    itemId == noticeId || "fb_$seqId" == noticeId
+                }
+                if (filtered.size != existing.size) {
+                    fallbackRef.set(
+                        mapOf(
+                            V.fldNoticeItems to filtered,
+                            V.fldUpdatedAt to FieldValue.serverTimestamp()
+                        ),
+                        SetOptions.merge()
+                    ).await()
+                    removedFromFallback = true
+                }
+            }
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e

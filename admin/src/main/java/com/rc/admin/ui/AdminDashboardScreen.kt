@@ -1,6 +1,7 @@
 package com.rc.admin.ui
 
 import android.content.Intent
+import com.rc.admin.data.AdminAgentUserDoc
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -37,6 +38,7 @@ import androidx.compose.material.icons.filled.Link
 import androidx.compose.material.icons.filled.LockOpen
 import androidx.compose.material.icons.filled.PersonAdd
 import androidx.compose.material.icons.filled.Share
+import androidx.compose.material.icons.filled.SystemUpdateAlt
 import androidx.compose.material.icons.filled.VerifiedUser
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -97,8 +99,12 @@ fun AdminDashboardScreen(
     onLockPanel: () -> Unit,
     onChangeCredentials: (currentPassword: String, newUsername: String, newPassword: String, done: (Boolean, String?) -> Unit) -> Unit,
     onSignOut: () -> Unit,
-    onCreateAgent: (name: String, stex: String, mk: String, sl: String, arzen: String, channelMode: String, channelUrl: String, username: String, password: String, withdrawEnabled: Boolean, done: (Boolean) -> Unit) -> Unit,
-    onUpdateAgent: (agentId: String, name: String, stex: String, mk: String, sl: String, arzen: String, channelMode: String, channelUrl: String, username: String, password: String, withdrawEnabled: Boolean, done: (Boolean) -> Unit) -> Unit,
+    onCreateAgent: (name: String, stex: String, mk: String, sl: String, arzen: String, channelMode: String, channelUrl: String, username: String, password: String, withdrawEnabled: Boolean, stexActive: Boolean, mkActive: Boolean, slActive: Boolean, arzenActive: Boolean, done: (Boolean) -> Unit) -> Unit,
+    onUpdateAgent: (agentId: String, name: String, stex: String, mk: String, sl: String, arzen: String, channelMode: String, channelUrl: String, username: String, password: String, withdrawEnabled: Boolean, stexActive: Boolean, mkActive: Boolean, slActive: Boolean, arzenActive: Boolean, done: (Boolean) -> Unit) -> Unit,
+    onToggleAgentPanel: (agent: AdminAgentDoc, panelKey: String, newActive: Boolean) -> Unit,
+    onBuildUniversalUpdateApk: (versionName: String, done: (Boolean, String?) -> Unit) -> Unit,
+    onPublishAppUpdate: (versionCode: Int, versionName: String, apkUrl: String, notes: String, mandatory: Boolean, done: (Boolean, String?) -> Unit) -> Unit,
+    onClearAppUpdate: (done: (Boolean, String?) -> Unit) -> Unit,
     onDownloadAgentApk: (AdminAgentDoc) -> Unit,
     onUpdateBlockStates: (agent: AdminAgentDoc, blockWorkerApp: Boolean, blockAgentPortal: Boolean) -> Unit,
     onRemoveAgent: (AdminAgentDoc) -> Unit,
@@ -106,13 +112,21 @@ fun AdminDashboardScreen(
     onDeleteBroadcastNotice: (String) -> Unit,
     onSaveGlobalChannel: (enabled: Boolean, url: String, done: (Boolean, String?) -> Unit) -> Unit,
     onClearBanner: () -> Unit,
-    onDismissBuiltApk: () -> Unit
+    onDismissBuiltApk: () -> Unit,
+    onUserSearchQueryChange: (String) -> Unit,
+    onSelectUserAgentFilter: (String?) -> Unit,
+    onToggleUserBlock: (AdminAgentUserDoc, Boolean) -> Unit,
+    onPublishUserUpdate: (AdminAgentUserDoc, Int, String, String, String, Boolean, (Boolean, String?) -> Unit) -> Unit,
+    onClearUserUpdate: (AdminAgentUserDoc, (Boolean, String?) -> Unit) -> Unit
 ) {
     val context = LocalContext.current
+    var selectedTab by remember { mutableStateOf(0) }
     var showFormSheet by remember { mutableStateOf(false) }
     var showCredentialsDialog by remember { mutableStateOf(false) }
     var showBroadcastSheet by remember { mutableStateOf(false) }
     var showChannelDialog by remember { mutableStateOf(false) }
+    var showPublishUpdateSheet by remember { mutableStateOf(false) }
+    var targetUserForUpdate by remember { mutableStateOf<AdminAgentUserDoc?>(null) }
     var editingAgent by remember { mutableStateOf<AdminAgentDoc?>(null) }
     var pendingDeleteAgent by remember { mutableStateOf<AdminAgentDoc?>(null) }
     var pendingBlockControlAgent by remember { mutableStateOf<AdminAgentDoc?>(null) }
@@ -323,6 +337,42 @@ fun AdminDashboardScreen(
                     }
                 }
 
+                item {
+                    val liveUpdate = uiState.appUpdate
+                    OutlinedButton(
+                        onClick = { showPublishUpdateSheet = true },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 48.dp)
+                            .testTag("open_publish_update_button"),
+                        shape = RoundedCornerShape(12.dp),
+                        border = BorderStroke(
+                            1.dp,
+                            (if (liveUpdate != null) AdminEmerald else AdminCyan).copy(alpha = 0.65f)
+                        )
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.SystemUpdateAlt,
+                            contentDescription = "Publish App Update",
+                            tint = if (liveUpdate != null) AdminEmerald else AdminCyan,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text(
+                            text = if (liveUpdate != null) {
+                                "Publish Update (Live: v${liveUpdate.versionName})"
+                            } else {
+                                "Publish Update (ইউজার ও এজেন্ট অ্যাপ)"
+                            },
+                            color = if (liveUpdate != null) AdminEmerald else AdminCyan,
+                            fontWeight = FontWeight.ExtraBold,
+                            fontSize = 13.sp,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
+
                 if (!uiState.statusBanner.isNullOrBlank()) {
                     item {
                         val borderCol = if (uiState.isErrorBanner) AdminRed else AdminEmerald
@@ -434,6 +484,9 @@ fun AdminDashboardScreen(
                                 editingAgent = agent
                                 showFormSheet = true
                             },
+                            onTogglePanel = { panelKey, newActive ->
+                                onToggleAgentPanel(agent, panelKey, newActive)
+                            },
                             onOpenBlockControl = { pendingBlockControlAgent = agent },
                             onRemove = { pendingDeleteAgent = agent }
                         )
@@ -448,14 +501,20 @@ fun AdminDashboardScreen(
             editingAgent = editingAgent,
             isWorking = uiState.isWorking,
             onDismiss = { showFormSheet = false },
-            onSubmitAndDownload = { name, stex, mk, sl, arzen, chMode, chUrl, username, password, withdrawEnabled ->
+            onSubmitAndDownload = { name, stex, mk, sl, arzen, chMode, chUrl, username, password, withdrawEnabled, stexActive, mkActive, slActive, arzenActive ->
                 val currentEditing = editingAgent
                 if (currentEditing == null) {
-                    onCreateAgent(name, stex, mk, sl, arzen, chMode, chUrl, username, password, withdrawEnabled) { ok ->
+                    onCreateAgent(
+                        name, stex, mk, sl, arzen, chMode, chUrl, username, password, withdrawEnabled,
+                        stexActive, mkActive, slActive, arzenActive
+                    ) { ok ->
                         if (ok) showFormSheet = false
                     }
                 } else {
-                    onUpdateAgent(currentEditing.id, name, stex, mk, sl, arzen, chMode, chUrl, username, password, withdrawEnabled) { ok ->
+                    onUpdateAgent(
+                        currentEditing.id, name, stex, mk, sl, arzen, chMode, chUrl, username, password, withdrawEnabled,
+                        stexActive, mkActive, slActive, arzenActive
+                    ) { ok ->
                         if (ok) showFormSheet = false
                     }
                 }
@@ -479,6 +538,18 @@ fun AdminDashboardScreen(
             isWorking = uiState.isWorking,
             onDismiss = { showChannelDialog = false },
             onSave = onSaveGlobalChannel
+        )
+    }
+
+    if (showPublishUpdateSheet) {
+        PublishUpdateSheet(
+            currentUpdate = uiState.appUpdate,
+            isWorking = uiState.isWorking,
+            isBuildingApk = uiState.isBuildingUpdateApk,
+            onDismiss = { showPublishUpdateSheet = false },
+            onBuildUpdateApk = onBuildUniversalUpdateApk,
+            onPublish = onPublishAppUpdate,
+            onClearUpdate = onClearAppUpdate
         )
     }
 
@@ -616,6 +687,7 @@ private fun AgentCard(
     isDownloading: Boolean,
     onDownloadApk: () -> Unit,
     onEdit: () -> Unit,
+    onTogglePanel: (panelKey: String, newActive: Boolean) -> Unit,
     onOpenBlockControl: () -> Unit,
     onRemove: () -> Unit
 ) {
@@ -631,7 +703,14 @@ private fun AgentCard(
         !agent.isActive -> "APP BLOCKED"
         else -> "ACTIVE"
     }
-    val panels = remember(agent) { agent.activePanels() }
+    val panelStates = remember(agent) {
+        buildList {
+            if (agent.stexApiKey.isNotBlank()) add(Triple("stex", "STEX", agent.stexActive))
+            if (agent.mkApiKey.isNotBlank()) add(Triple("mk", "MK Network", agent.mkActive))
+            if (agent.slApiKey.isNotBlank()) add(Triple("sl", "SL Virtual", agent.slActive))
+            if (agent.arzenApiKey.isNotBlank()) add(Triple("arzen", "ArzenSms", agent.arzenActive))
+        }
+    }
     val channelBadge = remember(agent.channelMode, agent.channelUrl) { agent.channelSummaryLabel() }
 
     Card(
@@ -707,34 +786,49 @@ private fun AgentCard(
             }
 
             FlowRow(
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                verticalArrangement = Arrangement.spacedBy(6.dp)
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                panels.forEach { panelName ->
+                panelStates.forEach { (panelKey, panelName, isPanelOn) ->
+                    val chipAccent = if (isPanelOn) AdminEmerald else AdminRed
                     Surface(
-                        color = AdminSurfaceElevated,
-                        shape = RoundedCornerShape(8.dp)
+                        onClick = { onTogglePanel(panelKey, !isPanelOn) },
+                        color = chipAccent.copy(alpha = 0.14f),
+                        shape = RoundedCornerShape(10.dp),
+                        border = BorderStroke(1.dp, chipAccent.copy(alpha = 0.5f)),
+                        modifier = Modifier
+                            .heightIn(min = 48.dp)
+                            .testTag("toggle_panel_${panelKey}_${agent.id}")
                     ) {
-                        Text(
-                            text = "🔒 $panelName",
-                            color = Color(0xFFE2E8F0),
-                            fontSize = 11.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
-                        )
+                        Box(
+                            contentAlignment = Alignment.Center,
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp)
+                        ) {
+                            Text(
+                                text = if (isPanelOn) "✅ $panelName: ON" else "🔴 $panelName: OFF",
+                                color = if (isPanelOn) AdminEmerald else AdminRed,
+                                fontSize = 11.5.sp,
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
                     }
                 }
                 Surface(
                     color = AdminSurfaceElevated,
-                    shape = RoundedCornerShape(8.dp)
+                    shape = RoundedCornerShape(10.dp),
+                    modifier = Modifier.heightIn(min = 48.dp)
                 ) {
-                    Text(
-                        text = channelBadge,
-                        color = AdminCyan,
-                        fontSize = 11.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
-                    )
+                    Box(
+                        contentAlignment = Alignment.Center,
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp)
+                    ) {
+                        Text(
+                            text = channelBadge,
+                            color = AdminCyan,
+                            fontSize = 11.5.sp,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                    }
                 }
             }
 

@@ -31,6 +31,10 @@ data class AgentLockDoc(
     val channelMode: String = "GLOBAL",
     val channelUrl: String = "",
     val withdrawEnabled: Boolean = true,
+    val stexActive: Boolean = true,
+    val mkActive: Boolean = true,
+    val slActive: Boolean = true,
+    val arzenActive: Boolean = true,
     val payload: String = "",
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null
@@ -45,10 +49,31 @@ data class AgentLockConfig(
     val mkApiKey: String = "",
     val slApiKey: String = "",
     val arzenApiKey: String = "",
+    val stexActive: Boolean = true,
+    val mkActive: Boolean = true,
+    val slActive: Boolean = true,
+    val arzenActive: Boolean = true,
     val channelMode: String = "GLOBAL",
     val channelUrl: String = "",
     val withdrawEnabled: Boolean = true
-)
+) {
+    fun isPanelActive(provider: NumberApiProvider): Boolean = when (provider) {
+        NumberApiProvider.STEX -> stexActive
+        NumberApiProvider.MK_NETWORK -> mkActive
+        NumberApiProvider.SL_VIRTUAL -> slActive
+        NumberApiProvider.ARZEN_SMS -> arzenActive
+    }
+
+    fun rawKey(provider: NumberApiProvider): String = when (provider) {
+        NumberApiProvider.STEX -> stexApiKey.trim()
+        NumberApiProvider.MK_NETWORK -> mkApiKey.trim()
+        NumberApiProvider.SL_VIRTUAL -> slApiKey.trim()
+        NumberApiProvider.ARZEN_SMS -> arzenApiKey.trim()
+    }
+
+    fun activeKey(provider: NumberApiProvider): String =
+        if (isPanelActive(provider)) rawKey(provider) else ""
+}
 
 sealed interface AgentLockStatus {
     data object Unlocked : AgentLockStatus
@@ -59,6 +84,10 @@ sealed interface AgentLockStatus {
         val mkApiKey: String = "",
         val slApiKey: String = "",
         val arzenApiKey: String = "",
+        val stexActive: Boolean = true,
+        val mkActive: Boolean = true,
+        val slActive: Boolean = true,
+        val arzenActive: Boolean = true,
         val withdrawEnabled: Boolean = true
     ) : AgentLockStatus
     data class Blocked(val reason: String) : AgentLockStatus
@@ -94,6 +123,10 @@ object AgentLockManager {
         mkApiKey: String,
         slApiKey: String,
         arzenApiKey: String,
+        stexActive: Boolean = true,
+        mkActive: Boolean = true,
+        slActive: Boolean = true,
+        arzenActive: Boolean = true,
         channelMode: String,
         channelUrl: String,
         withdrawEnabled: Boolean
@@ -109,6 +142,10 @@ object AgentLockManager {
             mkApiKey = mkApiKey.trim(),
             slApiKey = slApiKey.trim(),
             arzenApiKey = arzenApiKey.trim(),
+            stexActive = stexActive,
+            mkActive = mkActive,
+            slActive = slActive,
+            arzenActive = arzenActive,
             channelMode = channelMode,
             channelUrl = channelUrl,
             withdrawEnabled = withdrawEnabled
@@ -120,17 +157,47 @@ object AgentLockManager {
             val raw = context.assets.open(K.lockFileName).bufferedReader(Charsets.UTF_8).use { it.readText() }
             val json = JSONObject(raw)
             val locked = json.optBoolean(K.lockKeyLocked, false)
-            val agentId = json.optString(K.lockKeyAgentId, "").trim()
-            val agentName = json.optString(K.lockKeyAgentName, "").trim()
-            val adminUid = json.optString(K.lockKeyAdminUid, "").trim()
+            val assetAgentId = json.optString(K.lockKeyAgentId, "").trim()
+            val assetAgentName = json.optString(K.lockKeyAgentName, "").trim()
+            val assetAdminUid = json.optString(K.lockKeyAdminUid, "").trim()
             val payloadEncoded = json.optString(K.lockKeyPayload, "").trim()
 
-            if (!locked || agentId.isEmpty() || agentName.isEmpty()) {
+            if (!locked || assetAgentId.isEmpty() || assetAgentName.isEmpty()) {
                 return AgentLockConfig(isLocked = false)
             }
 
+            if (assetAgentId == K.universalAgentId) {
+                val cacheSp = context.getSharedPreferences(K.prefCache, Context.MODE_PRIVATE)
+                val walletSp = context.getSharedPreferences(K.prefWallet, Context.MODE_PRIVATE)
+                val savedAgentId = (cacheSp.getString(K.cachedLockedAgentId, "") ?: "").trim()
+                    .ifBlank { (walletSp.getString(K.keyWalletAgentId, "") ?: "").trim() }
+                val savedAdminUid = (cacheSp.getString(K.cachedLockedAdminUid, "") ?: "").trim()
+                    .ifBlank { assetAdminUid }
+                val savedAgentName = (cacheSp.getString(K.cachedLockedAgentName, "") ?: "").trim()
+                    .ifBlank { "Agent" }
+                val savedCertSha = (cacheSp.getString(K.cachedLockedCertSha, "") ?: "").trim()
+                val currentCertSha = IntegrityGuard.getApkSigningCertSha256(context).orEmpty()
+                if (savedAgentId.isEmpty() || savedAdminUid.isEmpty()) {
+                    return AgentLockConfig(isLocked = false)
+                }
+                if (assetAdminUid.isNotEmpty() && savedAdminUid != assetAdminUid) {
+                    return AgentLockConfig(isLocked = false)
+                }
+                if (savedCertSha.isNotEmpty() && currentCertSha.isNotEmpty() &&
+                    !savedCertSha.equals(currentCertSha, ignoreCase = true)
+                ) {
+                    return AgentLockConfig(isLocked = false)
+                }
+                return AgentLockConfig(
+                    isLocked = true,
+                    agentId = savedAgentId,
+                    agentName = savedAgentName,
+                    adminUid = savedAdminUid
+                )
+            }
+
             val keysJson = if (payloadEncoded.isNotEmpty()) {
-                JSONObject(decodePayload(payloadEncoded, agentId))
+                JSONObject(decodePayload(payloadEncoded, assetAgentId))
             } else {
                 JSONObject()
             }
@@ -141,15 +208,31 @@ object AgentLockManager {
                 else -> K.modeGlobal
             }
 
+            try {
+                val certSha = IntegrityGuard.getApkSigningCertSha256(context).orEmpty()
+                context.getSharedPreferences(K.prefCache, Context.MODE_PRIVATE).edit()
+                    .putString(K.cachedLockedAgentId, assetAgentId)
+                    .putString(K.cachedLockedAdminUid, assetAdminUid)
+                    .putString(K.cachedLockedAgentName, assetAgentName)
+                    .apply {
+                        if (certSha.isNotEmpty()) putString(K.cachedLockedCertSha, certSha)
+                    }
+                    .apply()
+            } catch (_: Throwable) {}
+
             AgentLockConfig(
                 isLocked = true,
-                agentId = agentId,
-                agentName = agentName,
-                adminUid = adminUid,
+                agentId = assetAgentId,
+                agentName = assetAgentName,
+                adminUid = assetAdminUid,
                 stexApiKey = keysJson.optString(K.payloadKeyStex, "").trim(),
                 mkApiKey = keysJson.optString(K.payloadKeyMk, "").trim(),
                 slApiKey = keysJson.optString(K.payloadKeySl, "").trim(),
                 arzenApiKey = keysJson.optString(K.payloadKeyArzen, "").trim(),
+                stexActive = keysJson.optBoolean(K.payloadKeyStexOn, true),
+                mkActive = keysJson.optBoolean(K.payloadKeyMkOn, true),
+                slActive = keysJson.optBoolean(K.payloadKeySlOn, true),
+                arzenActive = keysJson.optBoolean(K.payloadKeyArzenOn, true),
                 channelMode = cleanMode,
                 channelUrl = keysJson.optString(K.payloadKeyChUrl, "").trim(),
                 withdrawEnabled = keysJson.optBoolean(K.payloadKeyWEn, true)
@@ -170,18 +253,22 @@ object AgentLockManager {
         }
     }
 
-    suspend fun refreshLiveConfigIfNeeded(context: Context, db: FirebaseFirestore) {
+    suspend fun refreshLiveConfigIfNeeded(
+        context: Context,
+        db: FirebaseFirestore,
+        force: Boolean = false
+    ) {
         val base = getConfig(context)
         if (!base.isLocked || base.agentId.isBlank()) return
         val existingLive = liveConfigOverride
-        if (existingLive != null && existingLive.agentId == base.agentId &&
+        if (!force && existingLive != null && existingLive.agentId == base.agentId &&
             (existingLive.stexApiKey.isNotEmpty() || existingLive.mkApiKey.isNotEmpty() ||
                 existingLive.slApiKey.isNotEmpty() || existingLive.arzenApiKey.isNotEmpty())
         ) {
             return
         }
         try {
-            val snap = kotlinx.coroutines.withTimeoutOrNull(4000L) {
+            val snap = kotlinx.coroutines.withTimeoutOrNull(5000L) {
                 db.collection(K.colAgentLocks).document(base.agentId).get().await()
             } ?: return
             if (!snap.exists()) return
@@ -197,6 +284,10 @@ object AgentLockManager {
                 mkApiKey = keysJson?.optString(K.payloadKeyMk, "")?.trim() ?: base.mkApiKey,
                 slApiKey = keysJson?.optString(K.payloadKeySl, "")?.trim() ?: base.slApiKey,
                 arzenApiKey = keysJson?.optString(K.payloadKeyArzen, "")?.trim() ?: base.arzenApiKey,
+                stexActive = doc.stexActive && (keysJson?.optBoolean(K.payloadKeyStexOn, true) ?: true),
+                mkActive = doc.mkActive && (keysJson?.optBoolean(K.payloadKeyMkOn, true) ?: true),
+                slActive = doc.slActive && (keysJson?.optBoolean(K.payloadKeySlOn, true) ?: true),
+                arzenActive = doc.arzenActive && (keysJson?.optBoolean(K.payloadKeyArzenOn, true) ?: true),
                 channelMode = doc.channelMode.trim().ifBlank { base.channelMode },
                 channelUrl = doc.channelUrl.trim().ifBlank { base.channelUrl },
                 withdrawEnabled = doc.withdrawEnabled
@@ -318,6 +409,15 @@ object AgentLockManager {
                     val liveArzen = remoteKeysJson?.optString(K.payloadKeyArzen, "")?.trim()
                         ?: localConfig?.arzenApiKey.orEmpty()
 
+                    val effectiveStexActive = (doc?.stexActive ?: true) &&
+                        (remoteKeysJson?.optBoolean(K.payloadKeyStexOn, true) ?: true)
+                    val effectiveMkActive = (doc?.mkActive ?: true) &&
+                        (remoteKeysJson?.optBoolean(K.payloadKeyMkOn, true) ?: true)
+                    val effectiveSlActive = (doc?.slActive ?: true) &&
+                        (remoteKeysJson?.optBoolean(K.payloadKeySlOn, true) ?: true)
+                    val effectiveArzenActive = (doc?.arzenActive ?: true) &&
+                        (remoteKeysJson?.optBoolean(K.payloadKeyArzenOn, true) ?: true)
+
                     val effectiveMode = doc?.channelMode?.trim()?.ifBlank {
                         localConfig?.channelMode ?: K.modeGlobal
                     } ?: (localConfig?.channelMode ?: K.modeGlobal)
@@ -339,6 +439,10 @@ object AgentLockManager {
                         mkApiKey = liveMk,
                         slApiKey = liveSl,
                         arzenApiKey = liveArzen,
+                        stexActive = effectiveStexActive,
+                        mkActive = effectiveMkActive,
+                        slActive = effectiveSlActive,
+                        arzenActive = effectiveArzenActive,
                         channelMode = effectiveMode,
                         channelUrl = effectiveCustomUrl,
                         withdrawEnabled = effectiveWithdraw
@@ -350,6 +454,10 @@ object AgentLockManager {
                         mkApiKey = liveMk,
                         slApiKey = liveSl,
                         arzenApiKey = liveArzen,
+                        stexActive = effectiveStexActive,
+                        mkActive = effectiveMkActive,
+                        slActive = effectiveSlActive,
+                        arzenActive = effectiveArzenActive,
                         withdrawEnabled = effectiveWithdraw
                     )
                 } else {
